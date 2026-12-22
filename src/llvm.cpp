@@ -65,6 +65,7 @@ struct Gen {
             case OP_ADDR: m(i.b); break;
             case OP_CALL: range(i.a, std::max(1, P->funcs[i.imm]->nparams)); break;
             case OP_CALLNAT: range(i.a, std::max(1, i.b)); break;
+            case OP_TRYNAT: range(i.a, std::max(1, i.b)); m(i.c); break;
             case OP_CALLV: range(i.a, std::max(1, i.c)); m(i.b); break;
             case OP_SPAWN: range(i.a, i.c); m(i.b); break;
             case OP_CLOSURE: case OP_NEWSTRUCT: case OP_NEWVEC: range(i.b, i.c); m(i.a); break;

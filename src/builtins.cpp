@@ -195,6 +195,7 @@ NATIVE("sort_by") {
 }
 
 // ---------- map / struct ----------
+NATIVE("error.what") { if (!a[0].p) a[0].p = mkStr("", 0); }
 NATIVE("map.size") { a[0].i = (int64_t)M(0)->m.size(); }
 NATIVE("map.contains") { a[0].i = M(0)->m.count(a[1]); }
 NATIVE("map.erase") { M(0)->m.erase(a[1]); }

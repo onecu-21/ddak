@@ -14,7 +14,8 @@
 // ---------- types (shared by the compiler and the runtime) ----------
 enum class K : uint8_t {
     Void, Bool, Char, Int, Double, String, Vector, Map, Struct, Pointer, Channel, Func,
-    WaitGroup, Mutex, Json, Foreign, Native, Null
+    WaitGroup, Mutex, Json, Foreign, Native, Null,
+    Error  // nullptr or an immutable Str*
 };
 
 struct Type {
@@ -70,7 +71,7 @@ struct JsonVal {
     X(GLOBAL) X(NEWSTRUCT) X(FIELD) X(FIELDADDR) X(NEWVEC) X(VECGET) X(VECADDR) X(SGETC) X(SSETC) \
     X(MAPADDR) X(CALLNAT) X(CALLV) X(CLOSURE) X(SPAWN) X(BOX) X(PRINT) X(ENDL) X(READ) X(EOFCHK) \
     X(NEWCHAN) X(SEND) X(RECV) X(SELECT) X(NEWWG) X(NEWMUTEX) X(WATCH) X(TRACE) X(EXAMPLE) \
-    X(NULLCHK) X(ITERMAP) X(JSON2T) X(T2JSON) X(NORETURN)
+    X(NULLCHK) X(TRYNAT) X(ITERMAP) X(JSON2T) X(T2JSON) X(NORETURN)
 
 enum Op : uint8_t {
 #define X(n) OP_##n,
@@ -135,7 +136,9 @@ struct Ctx {
     int64_t line = 0, file = 0;
     Slot* spare = nullptr;
     int64_t spareSize = 0;
+    bool catching = false;  // inside a native called through `auto [v, err] = ...`
 };
+struct DdakError { std::string msg; };  // thrown by rtError while catching; never crosses Ddak frames
 
 // ---------- runtime API ----------
 extern Program* gProg;

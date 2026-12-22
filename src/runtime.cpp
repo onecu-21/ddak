@@ -23,6 +23,7 @@ std::string Type::str() const {
         case K::Map: return "map<" + key->str() + ", " + elem->str() + ">";
         case K::Struct: case K::Foreign: case K::Native: return name;
         case K::Pointer: return elem->str() + "*";
+        case K::Error: return "error";
         case K::Channel: return "channel<" + elem->str() + ">";
         case K::Func: {
             std::string s = "func<" + elem->str();
@@ -205,6 +206,7 @@ std::string display(Type* t, Slot s, bool nested) {
         }
         case K::Null: return "nullptr";
         case K::Void: return "void";
+        case K::Error: return !s.p ? "nullptr" : nested ? "\"" + toStd(s) + "\"" : toStd(s);
         default:
             if (!s.p) return "nullptr";
             snprintf(buf, sizeof buf, "%p", s.p);

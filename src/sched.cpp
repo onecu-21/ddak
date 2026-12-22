@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstring>
 #include <deque>
+#include <exception>
 #include <poll.h>
 #include <sys/mman.h>
 #include <ucontext.h>
@@ -169,7 +170,14 @@ void ready(Goroutine* g) { runq.push_back(g); }
 void park() { toSched(); }
 static const std::function<void()>* mainReq = nullptr;
 static Goroutine* mainReqG = nullptr;
-void onMainStack(const std::function<void()>& f) { mainReq = &f; mainReqG = cur; toSched(); }
+void onMainStack(const std::function<void()>& f) {
+    std::exception_ptr err;  // exceptions cannot unwind from one stack into another
+    std::function<void()> g = [&] { try { f(); } catch (...) { err = std::current_exception(); } };
+    mainReq = &g;
+    mainReqG = cur;
+    toSched();
+    if (err) std::rethrow_exception(err);
+}
 void yieldNow() { runq.push_back(cur); toSched(); }
 void sleepMs(double ms) { timers.push_back({nowMs() + ms, cur}); toSched(); }
 void waitFd(int fd, bool write) { fdWaits.push_back({fd, (short)(write ? POLLOUT : POLLIN), cur}); toSched(); }
@@ -198,8 +206,10 @@ void schedRunMain(void (*f)(Ctx*)) {
             continue;
         }
         rtFlush();
-        if (timers.empty() && fdWaits.empty() && !gCurlPoll)
+        if (timers.empty() && fdWaits.empty() && !gCurlPoll) {
+            m->ctx.catching = false;
             rtError(&m->ctx, "모든 goroutine이 서로 기다리며 멈췄습니다 (deadlock)");
+        }
         int timeout = -1;
         if (!timers.empty()) {
             double at = timers[0].at;

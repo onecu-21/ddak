@@ -1,0 +1,2 @@
+// pair<int, error>를 반환하세요
+int f() { return 1; } int main() { auto [x, err] = f(); }

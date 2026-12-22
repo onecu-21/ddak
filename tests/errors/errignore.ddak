@@ -1,0 +1,2 @@
+// auto [값, err] = ... 로 받으세요
+pair<int, error> f() { return 1; } int main() { int x = f(); }

@@ -1,0 +1,19 @@
+import fs;
+
+// 실패할 수 있는 함수는 pair<값, error>를 반환. 값이나 에러 중 하나만 return하면 됨
+pair<int, error> read_port(string path) {
+    auto [text, err] = fs::read(path);
+    if (err) return error("설정을 못 읽음: " + err.what());
+    auto [port, err] = stoi(text);
+    if (err) return err;
+    return port;
+}
+
+int main() {
+    auto [port, err] = read_port("port.txt");
+    if (err) {
+        cout << err << endl;
+        port = 8080;
+    }
+    cout << "포트 " << port << endl;
+}

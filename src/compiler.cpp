@@ -83,6 +83,8 @@ struct Fn {
     StructSym* self = nullptr;
     char capture = 0;
     std::vector<std::vector<int>*> breaks, continues;
+    int tryErr = -1;             // `auto [v, err] = expr`: failing natives store here and jump out
+    std::vector<int> tryJumps;
 };
 
 int editDistance(const std::string& a, const std::string& b) {
@@ -110,7 +112,7 @@ struct Compiler {
     std::vector<std::string> foreignLines, links;
     Fn* F = nullptr;
     Pos at;
-    Type *tVoid, *tBool, *tChar, *tInt, *tDouble, *tString, *tNull, *tJson, *tWG, *tMutex;
+    Type *tVoid, *tBool, *tChar, *tInt, *tDouble, *tString, *tNull, *tJson, *tWG, *tMutex, *tError;
 
     // ---------- types ----------
     Type* add(Type* t) { t->id = (int)P->types.size(); P->types.push_back(t); return t; }
@@ -224,6 +226,7 @@ struct Compiler {
             if (n->pointer > 1) fail(n->pos, "이중 포인터는 지원하지 않습니다");
             return n->pointer ? compose(K::Pointer, t) : t;
         }
+        if (s == "error") return noPtr(tError);
         size_t c = s.rfind("::");
         if (c != std::string::npos) {
             auto it = m->named.find(s.substr(0, c));
@@ -235,7 +238,7 @@ struct Compiler {
             if (ffi->probeType(spell(n), f, err)) return foreignType(f);
             fail(n->pos, "C/C++ 타입 '" + spell(n) + "'를 찾을 수 없습니다: " + err);
         }
-        std::vector<std::string> names = {"int", "double", "bool", "char", "string", "vector", "map", "channel", "void"};
+        std::vector<std::string> names = {"int", "double", "bool", "char", "string", "vector", "map", "channel", "void", "error"};
         for (auto& [k, v] : m->syms) if (v.s) names.push_back(k);
         fail(n->pos, "'" + s + "'라는 타입이 없습니다" + suggest(s, names));
     }
@@ -450,6 +453,11 @@ struct Compiler {
     }
     int here() { return (int)F->f->code.size(); }
     void patch(int i) { F->f->code[i].imm = here(); }
+    void emitNat(int base, int n, int id) {
+        if (F->tryErr < 0) { emit(OP_CALLNAT, base, n, 0, id); return; }
+        emit(OP_TRYNAT, base, n, F->tryErr, id);
+        F->tryJumps.push_back(emit(OP_JNZ, F->tryErr));
+    }
     int alloc() { int r = F->top++; F->f->nregs = std::max(F->f->nregs, F->top + 2); return r; }
     int str(const std::string& s) {
         auto it = strIdx.find(s);
@@ -486,10 +494,12 @@ struct Compiler {
     }
 
     // ---------- conversions ----------
+    bool fallible(Type* t) { return t->k == K::Struct && t->fields.size() == 2 && t->fields[1] == tError && t->name.rfind("pair<", 0) == 0; }
     [[noreturn]] void mismatch(Type* from, Type* to, Pos pos) {
         std::string h;
         if (to->k == K::String && num(from)) h = ". to_string(...)을 쓰세요";
         else if (num(to) && from->k == K::String) h = to->k == K::Double ? ". stod(...)을 쓰세요" : ". stoi(...)을 쓰세요";
+        if (fallible(from)) h = ". auto [값, err] = ... 로 받으세요";
         fail(pos, from->str() + "을(를) " + to->str() + "(으)로 바꿀 수 없습니다" + h);
     }
     bool derives(Type* from, Type* to) {
@@ -500,6 +510,15 @@ struct Compiler {
         Type* f = v.t;
         if (f == to) return v;
         if (f->k == K::Void) fail(pos, "이 식은 값이 없습니다 (void)");
+        if (fallible(to)) {  // return value;  return err;
+            Val x = f == tError ? v : own(convert(v, to->fields[0], pos));
+            int d = alloc(), e = alloc();
+            if (f == tError) { emit(OP_DEFAULT, d, 0, 0, to->fields[0]->id); mov(e, x.r); }
+            else { mov(d, x.r); emit(OP_CONSTI, e); }
+            int r = dstOr(dst);
+            emit(OP_NEWSTRUCT, r, d, 2, to->id);
+            return {to, r, true};
+        }
         if (num(f) && num(to)) {
             if (to->k == K::Double) { int r = dstOr(dst); emit(OP_I2F, r, v.r); return {to, r, true}; }
             if (to->k == K::Bool) {
@@ -513,10 +532,10 @@ struct Compiler {
             if (to->k == K::Char) { int r = dstOr(dst); emit(OP_TRUNC8, r, s); s = r; }
             return {to, s, v.owned};
         }
-        if (f->k == K::Null && (to->k == K::Pointer || to->k == K::Func || to->k == K::Native || (to->k == K::Foreign && to->name.back() == '*')))
+        if (f->k == K::Null && (to->k == K::Pointer || to->k == K::Func || to->k == K::Native || to->k == K::Error || (to->k == K::Foreign && to->name.back() == '*')))
             return {to, v.r, true};
         if (to->k == K::Json) {
-            if (f->k == K::Null || (f->k != K::Pointer && f->k != K::Func && f->k != K::Native && f->k != K::Foreign && f->k != K::Channel)) {
+            if (f->k == K::Null || (f->k != K::Pointer && f->k != K::Error && f->k != K::Func && f->k != K::Native && f->k != K::Foreign && f->k != K::Channel)) {
                 int r = dstOr(dst);
                 emit(OP_T2JSON, r, v.r, 0, f->id);
                 return {to, r, true};
@@ -553,7 +572,7 @@ struct Compiler {
         if (v.t->k == K::Json) v = convert(v, tBool, e->pos);
         if (v.t->k == K::Foreign && v.t->name.back() != '*') return foreign("static_cast<bool>($0)", {{v}}, e->pos).r;
         if (v.t->k == K::Double) v = convert(v, tBool, e->pos);
-        if (num(v.t) || v.t->k == K::Pointer || v.t->k == K::Func || v.t->k == K::Native || v.t->k == K::Foreign) return v.r;
+        if (num(v.t) || v.t->k == K::Pointer || v.t->k == K::Error || v.t->k == K::Func || v.t->k == K::Native || v.t->k == K::Foreign) return v.r;
         fail(e->pos, "조건에는 bool이나 숫자, 포인터가 와야 하는데 " + v.t->str() + "입니다");
     }
 
@@ -665,7 +684,7 @@ struct Compiler {
         for (auto& a : args) { int r = alloc(); if (a.text.empty()) mov(r, a.v.r); }
         F->top = base;
         alloc();
-        emit(OP_CALLNAT, base, (int)args.size(), 0, nat("ffi:" + std::to_string(id)));
+        emitNat(base, (int)args.size(), nat("ffi:" + std::to_string(id)));
         at = save;
         return {rt, base, true};
     }
@@ -863,7 +882,7 @@ struct Compiler {
         for (int r : regs) { int d = alloc(); mov(d, r); }
         if (regs.empty()) alloc();
         F->top = base + 1;
-        emit(OP_CALLNAT, base, (int)regs.size(), 0, nat(n));  // b = argument count, for the LLVM backend
+        emitNat(base, (int)regs.size(), nat(n));  // b = argument count, for the LLVM backend
         return {ret, base, true};
     }
     // watch and --rewind support
@@ -1006,12 +1025,14 @@ struct Compiler {
         size_t n = F->f->code.size();
         size_t nf = P->funcs.size();
         int top = F->top;
+        size_t jumps = F->tryJumps.size();
         std::string ffs = P->ffiSource;
         auto memo = ffiMemo;
         int cnt = ffiCount;
         Type* t = expr(e, want).t;
         F->f->code.resize(n);
         P->funcs.resize(nf);
+        F->tryJumps.resize(jumps);
         F->top = top;
         P->ffiSource = ffs;
         ffiMemo = memo;
@@ -1174,7 +1195,7 @@ struct Compiler {
             bool eq = o == "==" || o == "!=";
             if (a.t->k == K::Null && b.t->k != K::Null) std::swap(a, b);
             if (b.t->k == K::Null && a.t->k == K::Json) { if (!eq) bad(); b = convert(b, tJson, pos); }
-            bool ptr = a.t->k == K::Pointer || a.t->k == K::Func || a.t->k == K::Native || a.t->k == K::Channel || a.t->k == K::Null;
+            bool ptr = a.t->k == K::Pointer || a.t->k == K::Error || a.t->k == K::Func || a.t->k == K::Native || a.t->k == K::Channel || a.t->k == K::Null;
             if (!(a.t == b.t || (ptr && b.t->k == K::Null))) bad();
             int r = dstOr(dst);
             if (eq) {
@@ -1242,7 +1263,7 @@ struct Compiler {
         if (num(v.t) || v.t->k == K::Json) { mov(r, convert(v, tBool, e->pos).r); return; }
         int c = v.r;
         if (v.t->k == K::Foreign && v.t->name.back() != '*') c = foreign("static_cast<bool>($0)", {{v}}, e->pos).r;
-        else if (v.t->k != K::Pointer && v.t->k != K::Func && v.t->k != K::Native && v.t->k != K::Foreign)
+        else if (v.t->k != K::Pointer && v.t->k != K::Error && v.t->k != K::Func && v.t->k != K::Native && v.t->k != K::Foreign)
             fail(e->pos, "조건에는 bool이나 숫자, 포인터가 와야 하는데 " + v.t->str() + "입니다");
         emit(OP_NOT, r, c);
         emit(OP_NOT, r, r);
@@ -1336,8 +1357,10 @@ struct Compiler {
     Type* lvalType(ExprP e) {
         size_t n = F->f->code.size();
         int top = F->top;
+        size_t jumps = F->tryJumps.size();
         Type* t = lval(e).t;
         F->f->code.resize(n);
+        F->tryJumps.resize(jumps);
         F->top = top;
         return t;
     }
@@ -1396,7 +1419,7 @@ struct Compiler {
             }
             return {t, j, true};
         }
-        if (a.size() == 1 && t->k != K::Foreign) return own(convert(expr(a[0], t), t, pos), dst);
+        if (a.size() == 1 && t->k != K::Foreign && t->k != K::Error) return own(convert(expr(a[0], t), t, pos), dst);
         return construct(t, a, pos, dst);
     }
     // T(args) and `T name(args)`
@@ -1408,6 +1431,13 @@ struct Compiler {
             return foreignMake(t, as, pos);
         }
         if (t->k == K::Native) return nativeNew(t, a, pos);
+        if (t->k == K::Error && a.size() == 1) {
+            Val m = expr(a[0], tString);
+            if (m.t == tError || m.t->k == K::Null) return {tError, m.r, true};
+            int r = alloc();
+            mov(r, own(convert(m, tString, a[0]->pos), r).r);
+            return {tError, r, true};
+        }
         if (a.empty()) { int r = dstOr(dst); emit(OP_DEFAULT, r, 0, 0, t->id); return {t, r, true}; }
         if (t->k == K::Vector) {
             Val n = expr(a[0]);
@@ -1638,7 +1668,7 @@ struct Compiler {
         }
         if (F->top == base) alloc();
         at = pos;
-        if (!f->native.empty()) emit(OP_CALLNAT, base, F->top - base, 0, nat(f->native));
+        if (!f->native.empty()) emitNat(base, F->top - base, nat(f->native));
         else emit(OP_CALL, base, 0, 0, f->index);
         F->top = base + 1;
         return {f->ret, base, true};
@@ -1690,6 +1720,7 @@ struct Compiler {
 
     struct Sig { std::vector<Type*> ps; Type* ret; bool mut; std::string nat; size_t opt = 0; };
     bool sig(Type* t, const std::string& n, Sig& s) {
+        if (t->k == K::Error) { if (n != "what") return false; s = {{}, tString, false, "error.what"}; return true; }
         auto is = [&](const char* x) { return n == x; };
         if (t->k == K::String) {
             if (is("substr")) s = {{tInt, tInt}, tString, false, "string.substr", 1};
@@ -1868,6 +1899,7 @@ struct Compiler {
             return true;
         }
         if (n == "string") { out = construct(tString, a, e->pos, -1); return true; }
+        if (n == "error") { need(1); out = construct(tError, a, e->pos, -1); return true; }
         if (n == "abs") {
             need(1);
             Val v = expr(a[0]);
@@ -2004,6 +2036,7 @@ struct Compiler {
             case St::Decls: for (auto& x : s->body) stmt(x); break;
             case St::Var: var(*s); break;
             case St::Binding: {
+                if (bindError(*s)) break;
                 Val v = expr(s->expr);
                 int o = alloc();
                 mov(o, own(v).r);
@@ -2012,7 +2045,7 @@ struct Compiler {
                 for (size_t i = 0; i < s->names.size(); i++) {
                     int r = alloc();
                     emit(OP_FIELD, r, o, 0, (int64_t)i);
-                    note(*bindValue(s->names[i], v.t->fields[i], r, s->pos));
+                    bindName(s->names[i], v.t->fields[i], r, s->pos);
                 }
                 break;
             }
@@ -2097,6 +2130,56 @@ struct Compiler {
                 break;
             case St::Send: break;
         }
+    }
+    // `_` skips a value, and a second `err` in the same scope reuses the first one, as in Go.
+    void bindName(const std::string& n, Type* t, int r, Pos pos) {
+        if (n == "_") return;
+        if (t == tError) for (size_t i = F->scopes.back(); i < F->locals.size(); i++) {
+            Local& l = F->locals[i];
+            if (l.name != n || l.t != tError || l.isConst) continue;
+            if (l.mem) emit(OP_STORE, l.r, r); else mov(l.r, r);
+            note(l);
+            return;
+        }
+        note(*bindValue(n, t, r, pos));
+    }
+    // auto [value, err] = call();   auto [err] = call();
+    // Runtime errors of the built-in and C++ functions called in the expression end up in err.
+    bool bindError(const Stmt& s) {
+        size_t n = s.names.size();
+        Type* t = typeOf(s.expr, nullptr);
+        size_t nf = t->k == K::Struct ? t->fields.size() : 0;
+        if (nf == n) return false;
+        if (n == 1 && t == tError) { int r = alloc(); mov(r, expr(s.expr).r); bindName(s.names[0], t, r, s.pos); return true; }
+        bool isVoid = t->k == K::Void, spread = nf > 1 && n == nf + 1;
+        if (!spread && n != (isVoid ? 1 : 2)) {
+            if (isVoid) fail(s.pos, "값이 없는 함수입니다. auto [err] = ... 로 받으세요");
+            return false;
+        }
+        int err = alloc(), out = alloc();
+        emit(OP_CONSTI, err);
+        int saved = F->tryErr;
+        auto jumps = std::move(F->tryJumps);
+        F->tryJumps.clear();
+        F->tryErr = err;
+        Val v = expr(s.expr);
+        F->tryErr = saved;
+        std::swap(jumps, F->tryJumps);
+        at = s.pos;
+        if (jumps.empty()) fail(s.expr->pos, "이 식은 에러를 돌려주지 않습니다. 직접 만든 함수라면 " + (isVoid ? std::string("error") : "pair<" + t->str() + ", error>") + "를 반환하세요");
+        if (!isVoid) mov(out, own(v, out).r);
+        int done = emit(OP_JMP);
+        for (int j : jumps) patch(j);
+        if (!isVoid) emit(OP_DEFAULT, out, 0, 0, t->id);
+        patch(done);
+        F->top = out + 1;
+        if (spread) for (size_t i = 0; i < nf; i++) {
+            int r = alloc();
+            emit(OP_FIELD, r, out, 0, (int64_t)i);
+            bindName(s.names[i], t->fields[i], r, s.pos);
+        } else if (!isVoid) bindName(s.names[0], t, out, s.pos);
+        bindName(s.names.back(), tError, err, s.pos);
+        return true;
     }
     void scoped(const StmtP& s) { int t = F->top; pushScope(); stmt(s); popScope(); F->top = t; }
     void loopBody(const StmtP& s, std::vector<int>& br, std::vector<int>& co) {
@@ -2494,7 +2577,7 @@ struct Compiler {
 
     Compiled run(const std::string& path) {
         tVoid = prim(K::Void); tBool = prim(K::Bool); tChar = prim(K::Char); tInt = prim(K::Int); tDouble = prim(K::Double);
-        tString = prim(K::String); tNull = prim(K::Null); tJson = prim(K::Json); tWG = prim(K::WaitGroup); tMutex = prim(K::Mutex);
+        tString = prim(K::String); tNull = prim(K::Null); tJson = prim(K::Json); tWG = prim(K::WaitGroup); tMutex = prim(K::Mutex); tError = prim(K::Error);
         vec(tString); vec(tInt); vec(tDouble); vec(tBool); vec(tChar);
         Module* root = loadModule(path, fs::path(path).stem().string(), {});
         declare();

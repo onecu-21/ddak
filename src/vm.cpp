@@ -1,5 +1,6 @@
 // Bytecode interpreter plus the helper table shared with LLVM-generated code.
 #include "runtime.h"
+#include <utility>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -165,6 +166,7 @@ static void rewindPrompt() {
 }
 
 void rtError(Ctx* c, const std::string& msg) {
+    if (c->catching) throw DdakError{msg};
     rtFlush();
     std::cerr << fileName(c->file) << ":" << c->line << ": 실행 에러: " << msg << "\n";
     std::string l = srcLine(c->file, c->line);
@@ -188,6 +190,7 @@ void ddakCall(Ctx* c, Function* f, Slot* R) {
     if (&marker < c->stackLimit) rtError(c, "재귀가 너무 깊습니다 (stack overflow): " + f->name);
     Slot* oldEnd = nullptr;
     Slot* orig = R;
+    bool catching = std::exchange(c->catching, false);  // errors inside callbacks are not the native's own
     if (R + f->nregs + 80 > c->regsEnd) {
         int64_t size = std::max<int64_t>(1 << 13, f->nregs + 160);
         Slot* chunk = c->spare && c->spareSize >= size ? c->spare : (Slot*)GC_MALLOC(size * sizeof(Slot));
@@ -220,6 +223,7 @@ void ddakCall(Ctx* c, Function* f, Slot* R) {
         c->spareSize = c->regsEnd - R;
         c->regsEnd = oldEnd;
     }
+    c->catching = catching;
 }
 
 Slot callClosure(Ctx* c, Slot clo, const std::vector<Slot>& args) {
@@ -330,6 +334,17 @@ H(MAPADDR) {
     R[a].p = &it->second;
 }
 H(CALLNAT) { C->prog->nativePtrs[imm](C, R + a); }
+H(TRYNAT) {
+    C->catching = true;
+    try {
+        C->prog->nativePtrs[imm](C, R + a);
+        R[c].p = nullptr;
+    } catch (const DdakError& e) {
+        R[a].p = nullptr;
+        R[c].p = mkStr(e.msg);
+    }
+    C->catching = false;
+}
 H(CALLV) {
     auto* k = (Closure*)R[b].p;
     if (!k) rtError(C, "빈 함수를 호출했습니다");
