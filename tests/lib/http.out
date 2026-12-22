@@ -1,0 +1,8 @@
+200 GET /a b?x=1  t
+POST /p? data 
+404nob
+PUT /put? zz |GET /hello world?q=1  
+hello /z
+80 1
+1200 POST /curl? body c 18
+Could not connect to server

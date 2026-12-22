@@ -1,0 +1,29 @@
+import http; import curl; import time;
+http::Response route(http::Request req) {
+    if (req.path == "/slow") { time::sleep(200); return {200, "slow"}; }
+    if (req.path == "/missing") return {404, "no", {{"X-A", "b"}}};
+    if (req.path == "/move") return {302, "", {{"Location", "/hello world?q=1"}}};
+    return {200, req.method + " " + req.path + "?" + req.query + " " + req.body + " " + req.headers["x-test"]};
+}
+int main() {
+    int port = 18000 + time::now_ms() % 20000;
+    string base = "http://127.0.0.1:" + to_string(port);
+    go http::serve(port, route);
+    go http::serve(port + 1, [](http::Request req) { return "hello " + req.path; });
+    time::sleep(20);
+    auto r = http::get(base + "/a%20b?x=1", {{"X-Test", "t"}}); cout << r.status << " " << r.body << endl;
+    cout << http::post(base + "/p", "data").body << endl;
+    auto m = http::get(base + "/missing"); cout << m.status << m.body << m.headers["x-a"] << endl;
+    cout << http::request("PUT", base + "/put", "zz").body << "|" << http::get(base + "/move").body << endl;
+    cout << http::get("http://localhost:" + to_string(port + 1) + "/z").body << endl;
+    channel<string> c; int t0 = time::now_ms();
+    for (int i = 0; i < 20; i++) go [=] { c <- http::get(base + "/slow").body; }();
+    int n = 0; for (int i = 0; i < 20; i++) n += (<-c).size();
+    cout << n << " " << (time::now_ms() - t0 < 1500) << endl;
+    auto h = curl::easy_init();
+    curl::easy_setopt(h, curl::OPT_URL, base + "/curl"); curl::easy_setopt(h, curl::OPT_HTTPHEADER, {"X-Test: c"});
+    curl::easy_setopt(h, curl::OPT_POSTFIELDS, "body"); curl::easy_setopt(h, curl::OPT_TIMEOUT, 5);
+    int got = 0; curl::easy_setopt(h, curl::OPT_WRITEFUNCTION, [&](string s) { got = s.size(); });
+    int rc = curl::easy_perform(h); cout << (rc == curl::OK) << h.status << " " << h.body << " " << got << endl;
+    curl::easy_setopt(h, curl::OPT_URL, "http://127.0.0.1:1/"); cout << curl::easy_strerror(curl::easy_perform(h)) << endl;
+}

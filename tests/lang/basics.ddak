@@ -1,0 +1,40 @@
+const int LIMIT = 5;
+int counter = 10;
+string greeting = "hi " + to_string(counter);
+int next() { counter++; return counter; }
+bool even(int n) { return n == 0 ? true : odd(n - 1); }
+bool odd(int n) { return n == 0 ? false : even(n - 1); }
+void twice(int& x) { x *= 2; }
+double half(int x) { return x / 2.0; }
+int main() {
+    int a = 7, b = 2;
+    cout << a / b << " " << a % b << " " << -a / b << " " << a / 2.0 << endl;
+    cout << (a > b) << (a < b) << (a == 7 && b != 3 || false) << !a << endl;
+    cout << (a & b) << (a | b) << (a ^ b) << (a << 3) << (a >> 1) << ~a << endl;
+    cout << next() << " " << next() << " " << counter << " " << greeting << endl;
+    cout << even(10) << odd(7) << even(3) << endl;
+    twice(a); twice(counter);
+    cout << a << " " << counter << " " << half(3) << endl;
+    int i = 0, sum = 0;
+    while (true) { i++; if (i % 2) continue; if (i > 10) break; sum += i; }
+    cout << sum << endl;
+    do { sum--; } while (sum > 25);
+    cout << sum << endl;
+    for (int x = 0, y = 10; x < y; x++, y--) sum += x * y;
+    cout << sum << endl;
+    char c = 'a'; c++; c += 1;
+    cout << c << " " << (int)0 + c << endl;
+    int k = 5; int z = k++ + ++k;
+    cout << k << " " << z << endl;
+    double d = 1; d += 0.5; d /= 3;
+    cout << d << " " << int(9.99) << " " << 1e10 << " " << 0xff << " " << 1'000'000 << endl;
+    cout << min(3, 4.5) << " " << max("a", "b") << " " << abs(-3) << " " << abs(-2.5) << " " << sqrt(16) << " " << pow(2, 10) << endl;
+    cout << 3.14159:.2 << "|" << 42:6 << "|" << 42:06 << "|" << 2.5:8.3 << "|" << "가":4 << "|" << -5:04 << endl;
+    bool ok = true; ok = ok && a > 3;
+    cout << ok << " " << (ok ? 1 : 2.5) << endl;
+    int big = 9223372036854775807; big++;
+    cout << big << " " << LIMIT << endl;
+    { int a = 1; cout << a; } cout << a << endl;
+    int q = 3, r = 4; swap(q, r); cout << q << r << endl;
+    cout << "a" "b" << "\t|" << '\n';
+}

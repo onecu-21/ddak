@@ -1,0 +1,7 @@
+import "mod/geometry";
+import "mod/other" as o;
+int top = 7;
+int main() {
+    Point p = {1, 2}; o::Point q = {2.5};
+    cout << p << p.sum() << q << visible() << " " << base << " " << peek() << endl;
+}

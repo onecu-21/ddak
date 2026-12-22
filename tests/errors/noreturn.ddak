@@ -1,0 +1,2 @@
+// return하지 않고
+int f(int x) { if (x) return 1; } int main() { f(0); }

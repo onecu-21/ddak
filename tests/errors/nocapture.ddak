@@ -1,0 +1,2 @@
+// 캡처하세요
+int main() { int x = 0; auto f = [] { return x; }; }

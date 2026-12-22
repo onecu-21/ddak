@@ -1,0 +1,2 @@
+// 0으로 나눌
+int main() { int z = 0; cout << 1 / z; }

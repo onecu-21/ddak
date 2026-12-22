@@ -1,0 +1,41 @@
+struct P { int x; string name; vector<int> v; };
+void grow(vector<int>& v) { v.push_back(99); }
+int total(const vector<int>& v) { int s = 0; for (int x : v) s += x; return s; }
+vector<int> make(int n) { vector<int> r; for (int i = 0; i < n; i++) r.push_back(i * i); return r; }
+int main() {
+    vector<int> a = {1, 2, 3};
+    vector<int> b = a;
+    b[0] = 99;
+    cout << a[0] << b[0] << " " << a << b << endl;
+    vector<int>& r = a; r[1] = 7; r.push_back(4);
+    cout << a << endl;
+    grow(a); cout << a << " " << total(a) << " " << make(5) << endl;
+    vector<vector<int>> g(2, vector<int>(3, 1)); g[0][1] = 5;
+    vector<vector<int>> h = g; h[1][2] = 8;
+    cout << g << " " << h << endl;
+    for (auto& row : g) for (auto& x : row) x *= 2;
+    cout << g << endl;
+    P p = {1, "kim", {1, 2}}; P q = p; q.v[0] = 50; q.name += "!"; q.x++;
+    cout << p << " " << q << " " << (p == q) << endl;
+    vector<P> ps = {p, q}; ps[0].v.push_back(3); ps[1].name = "lee";
+    cout << ps << " " << p.v.size() << endl;
+    sort(ps, [](const P& a, const P& b) { return a.name > b.name; });
+    cout << ps[0].name << endl;
+    map<string, int> m; m["b"] = 2; m["a"]++; m["c"] += 5;
+    cout << m << " " << m.size() << m.count("a") << m.count("z") << m.contains("b") << endl;
+    for (auto& [k, v] : m) v *= 10;
+    for (auto [k, v] : m) cout << k << "=" << v << " ";
+    for (auto kv : m) cout << kv.first << kv.second << " ";
+    m.erase("b"); cout << m << endl;
+    map<int, vector<string>> mv; mv[3].push_back("x"); mv[1].push_back("y"); mv[3].push_back("z");
+    map<int, vector<string>> mw = mv; mw[3][0] = "changed";
+    cout << mv << mw << endl;
+    map<string, int> lit = {{"x", 1}, {"y", 2}}; cout << lit << endl;
+    vector<int> s = {3, 1, 2}; sort(s); cout << s; sort(s.begin(), s.end(), [](int a, int b) { return a > b; }); cout << s; reverse(s); cout << s << endl;
+    s.insert(1, 10); s.erase(0); s.pop_back(); cout << s << s.back() << s.front() << s.contains(10) << s.find(2) << s.empty() << endl;
+    s.resize(4); s.resize(5, 7); cout << s << endl; s.clear(); cout << s.size() << endl;
+    vector<pair<int, string>> pr = {{2, "b"}, {1, "z"}, {1, "a"}}; sort(pr); cout << pr << endl;
+    auto [n1, s1] = pr[0]; cout << n1 << s1 << endl;
+    vector<double> d = {1, 2.5}; cout << d << endl;
+    swap(d[0], d[1]); cout << d << " " << (d == vector<double>{2.5, 1}) << endl;
+}

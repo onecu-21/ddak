@@ -1,0 +1,130 @@
+# Ddak (딸깍) 언어 설계
+
+확장자 `.ddak`, 실행 `ddak main.ddak` [확정]
+
+C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
+
+`[확정]`은 정한 것, `[제안]`은 아직 확인이 필요한 것. 구현하면서 정하거나 바꾼 것은 맨 아래 "구현 상태"에 있음.
+
+## 입출력 [확정]
+
+- C++ 방식: `cin >> a >> b;`, `cout << x << endl;`
+- [제안] 스트림 연산자는 내장. `while (cin >> x)` 지원
+- [제안] 짧은 서식: `cout << pi:.2;`
+- [제안] 처음에는 기본 타입과 `string`만 출력 (`struct` 출력은 나중에)
+
+## 문자열 [확정]
+
+- 내장 `string`, **바이트 우선**
+- `size()`, `s[i]`, `substr`, `find`는 바이트 기준 (`"가".size() == 3`)
+- [제안] `split`, `join`, `trim`, `chars()` 내장
+- [제안] `"a" + "b"` 허용, `"score: " + 10`은 에러 (`to_string` 사용)
+
+## 컨테이너 [확정]
+
+- `vector`는 C++ 방식: 대입은 값 복사, 공유는 참조 `&`
+- [제안] 범위를 벗어나면 줄 번호와 함께 에러
+
+## 메모리 [확정: GC]
+
+- `new`만 사용, `delete` 없음
+- [제안] 포인터는 `new`로 만든 객체나 `nullptr`만 가리킴
+- [제안] 포인터 연산과 지역 변수의 `&x` 금지
+
+## 모듈 [확정: 헤더 없음, import]
+
+- `#include`, 전처리기, 전방 선언 없음
+- [제안] `import "utils/math";` (import를 쓴 파일 기준 경로, 확장자 생략)
+- [제안] `import "geometry" as geo;` → `geo::Point`
+- [제안] 전이되지 않음, 순환 import 허용, 숨길 것은 `private`
+
+## C/C++ 연동 [확정: 지원]
+
+- [제안] `import <cmath>;`, `import "sqlite3.h" link "sqlite3";`
+- [제안] Clang 내장 (`clang::Interpreter`)
+- [제안] 라이브러리가 만든 객체는 그 라이브러리의 해제 규칙을 따름
+- 주의: C++ 쪽에서 포인터를 잘못 쓰면 인터프리터가 죽을 수 있음
+
+## 기본 제공 라이브러리 [확정: http 내장, libcurl 포함]
+
+- 설치 없이 사용. [제안] `import http;`는 내장 모듈, `import "utils";`는 내 파일
+- `http` 클라이언트는 libcurl 기반
+- [제안] libcurl을 직접 쓰는 `import curl;`도 제공
+- [제안] `http` 서버는 cpp-httplib (libcurl은 클라이언트 전용)
+- [제안] 필수: `json`, `fs`, `os`, `time`
+- [제안] 다음: `regex`, `random`, `thread` / 나중: `sqlite`, `crypto`
+
+## 동시성 [확정: Go 방식]
+
+- [제안] `go f(x);`, `channel<T>`, `select`, `wait_group`, `mutex`
+- [제안] `go`에 넘긴 값은 복사. 참조 `&` 인자는 금지, 공유는 `channel`이나 포인터로
+- [제안] 인터프리터가 직접 스케줄링. 처음에는 OS 스레드 1개
+- [제안] 블로킹 I/O(`http`, `cin`, `sleep`)는 다른 goroutine에 양보
+
+## GUI [확정: 두 가지 제공]
+
+- `webview`: Tauri 방식. 화면은 HTML/CSS/JS, 로직은 이 언어
+  - [제안] OS 내장 웹뷰 사용, `webview/webview` 라이브러리 기반
+- `gui`: 이 언어 코드만으로 화면 설계
+  - [확정] 위젯을 선언하고, 이벤트에 함수나 코드를 연결 (Qt 방식)
+  - [확정] 백엔드는 Qt
+  - [확정] 구조는 Qt식, 이름은 우리의 짧은 이름 (`gui::Button`, `on_click`)
+
+## 라이선스 [확정: GPL]
+
+- [제안] GPLv3 (LLVM과 OpenSSL 3의 Apache 2.0은 GPLv2와 호환되지 않음)
+- 미정: 이 언어로 만든 사용자 프로그램에 링크 예외를 줄지
+
+## 실행 방식 [확정: 인터프리터 + JIT + AOT, LLVM]
+
+- [제안] `ddak main.ddak` 실행(VM, 자주 도는 함수는 JIT), `ddak build main.ddak` AOT 컴파일
+- [제안] JIT는 LLVM ORC
+- [제안] 개발 순서: VM → AOT → JIT
+- [제안] goroutine은 각자 스택을 갖는 코루틴으로 구현 (네이티브 코드도 중간에 전환 가능하게). 스택은 Boehm GC에 등록
+- [제안] 시간 되감기를 넣는다면 VM 모드에서만
+
+## 구현 [제안]
+
+- C++ + Boehm GC
+- `string`, `vector<T>`는 내부에서 `std::string`, `std::vector` 사용
+- C/C++ `import`가 있을 때만 Clang 로드
+- 코어 인터프리터를 먼저 만들고 연동은 다음 단계
+
+## 간판 기능 후보 [미정]
+
+- 시간 되감기 디버깅 (`back`, `why`)
+- `watch` 변수
+- 입력 한 줄 선언: `input int n, vector<int> v[n];`
+- 함수 옆 예제 테스트: `example (1, 2) -> 3`
+- `memo` 함수
+
+## 아직 안 정한 것
+
+타입 체계(정적 타입 전제, `auto`), `map`, 클래스/메서드, 예외 처리
+
+## 구현 상태
+
+위 내용은 아래를 빼고 모두 구현되어 있고, VM · JIT · AOT가 같은 테스트를 통과함.
+
+구현하지 않은 것
+
+- `thread` 모듈: 실행기가 OS 스레드 1개라서 병렬 실행은 안 됨. goroutine으로 동시 실행은 됨
+- 예외 처리(`try`/`catch`), 생성자: 설계가 정해지지 않음. 에러는 줄 번호와 함께 프로그램을 끝냄
+- `http` 서버의 HTTPS와 chunked 업로드
+
+제안과 다르게 만든 것
+
+- `string`, `vector`는 `std::` 타입이 아니라 GC가 관리하는 자체 구조. C++로 넘길 때 변환(복사)함
+- `http` 서버는 cpp-httplib 대신 직접 구현. goroutine과 맞물려 돌게 하려는 것
+- `webview`는 `webview/webview` 대신 WebKitGTK를 직접 사용
+
+구현하면서 정한 것
+
+- `int`는 64비트. `long long`도 같은 타입
+- `bool` 출력은 C++처럼 `1`/`0`. `vector`, `map`, `struct`도 `cout`으로 출력됨
+- 함수 타입은 `func<반환, 인자...>`. 예: `func<int, int, int>`
+- `[=]`로 캡처한 변수는 바꿀 수 없음. `[&]`로 캡처한 변수는 함수가 끝나도 살아 있음
+- C++ 객체는 GC가 나중에 정리함. 파일처럼 닫는 시점이 중요하면 직접 `close()`
+- C++ 예외는 실행 에러가 됨
+- 시간 되감기는 `ddak --rewind`로 켬
+- 네이티브 실행 파일은 `libgc`, `libcurl` 등 시스템 라이브러리가 필요하고, `gui`/`webview`는 Ddak 플러그인도 필요함

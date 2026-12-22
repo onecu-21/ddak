@@ -1,0 +1,15 @@
+memo int ways(int n, string tag) example (3, "a") -> 3 example (0, "") -> 1 { return n < 2 ? 1 : ways(n - 1, tag) + ways(n - 2, tag); }
+int later() { return defined_below(3); }
+int defined_below(int x) { return x + 1; }
+int main() {
+    input int n, vector<int> v[n];
+    cout << n << v << endl;
+    string s; double d; char c;
+    cin >> s >> d >> c;
+    cout << s << d << c << endl;
+    string line; getline(cin, line); getline(cin, line); cout << "[" << line << "]" << endl;
+    int x, sum = 0; while (cin >> x) sum += x;
+    cout << sum << " " << ways(80, "q") << " " << later() << endl;
+    watch int w = 1; w += 2; w++;
+    watch vector<int> wv; wv.push_back(3);
+}

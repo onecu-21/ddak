@@ -1,0 +1,15 @@
+struct T { T* l; T* r; string s; };
+T* tree(int d) { if (d == 0) return new T{nullptr, nullptr, "leaf"}; return new T{tree(d - 1), tree(d - 1), "n" + to_string(d)}; }
+int count(T* t) { return t ? 1 + count(t->l) + count(t->r) : 0; }
+int deep(int n) { return n == 0 ? 0 : 1 + deep(n - 1); }
+int hot(int n) { int s = 0; for (int i = 0; i < n; i++) s = (s * 31 + i) % 1000003; return s; }
+int main() {
+    channel<int> c; T* keep = tree(12);
+    for (int i = 0; i < 40; i++) go [=] { T* t = tree(10); yield(); map<string, vector<int>> m; for (int k = 0; k < 200; k++) { m["k" + to_string(k % 20)].push_back(k); if (k % 50 == 0) yield(); } c <- count(t) + m["k3"].size() + hot(1000) % 1; }();
+    int s = 0; for (int i = 0; i < 40; i++) s += <-c;
+    cout << s << " " << count(keep) << " " << deep(100000) << endl;
+    vector<string> words; for (int i = 0; i < 20000; i++) words.push_back(to_string((i * 7919) % 20011));
+    sort(words, [](const string& a, const string& b) { return a.size() != b.size() ? a.size() < b.size() : a < b; });
+    bool ok = true; for (int i = 1; i < words.size(); i++) if (stoi(words[i - 1]) > stoi(words[i])) ok = false;
+    cout << ok << words[0] << words[19999] << endl;
+}

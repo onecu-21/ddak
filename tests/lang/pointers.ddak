@@ -1,0 +1,31 @@
+struct Node { int key; Node* left; Node* right; string tag; };
+struct Counter {
+    int n;
+    vector<string> log;
+    void hit(string who) { n++; log.push_back(who); note(); }
+    void note() { this->n += 100; }
+    int get() { return n; }
+    Counter* self() { return this; }
+};
+Node* insert(Node* t, int k) {
+    if (t == nullptr) return new Node{k, nullptr, nullptr, "n" + to_string(k)};
+    if (k < t->key) t->left = insert(t->left, k); else t->right = insert(t->right, k);
+    return t;
+}
+void walk(Node* t, vector<int>& out) { if (!t) return; walk(t->left, out); out.push_back(t->key); walk(t->right, out); }
+int depth(Node* t) { return t ? 1 + max(depth(t->left), depth(t->right)) : 0; }
+int main() {
+    Node* root = nullptr;
+    for (int k : vector<int>{5, 2, 8, 1, 9, 3}) root = insert(root, k);
+    vector<int> o; walk(root, o);
+    cout << o << depth(root) << " " << root->left->tag << endl;
+    Counter c; c.hit("a"); c.hit("b"); cout << c << c.get() << endl;
+    Counter* p = new Counter(); p->hit("x"); Counter* q = p; q->n = 5; cout << p->n << (p == q) << (p != nullptr) << endl;
+    Counter v = *p; v.n = 77; cout << p->n << v.n; *p = v; cout << q->n << endl;
+    p->self()->log[0] = "y"; cout << q->log << endl;
+    Node* a = new Node{1}; a->left = a; cout << a->left->left->key << a->tag.size() << endl;
+    // garbage: allocates far more than fits if nothing is collected
+    int alive = 0;
+    for (int i = 0; i < 300000; i++) { Node* t = new Node{i, nullptr, nullptr, "some garbage string"}; alive += t->key & 1; }
+    walk(root, o); cout << alive << " " << o.size() << endl;
+}

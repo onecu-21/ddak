@@ -1,0 +1,17 @@
+import gui; import time; import os;
+int main() {
+    auto win = new gui::Window("t", 300, 200);
+    auto name = new gui::Input("이름"); auto out = new gui::Label(); auto check = new gui::Checkbox("c");
+    auto pick = new gui::Select({"a", "b"}); auto bar = new gui::Progress();
+    int changes = 0; bool closed = false;
+    name->on_change = [&](string s) { changes++; out->text = "안녕, " + s; };
+    check->on_change = [&](bool b) { if (b) changes += 10; };
+    pick->on_change = [&](string s) { out->tooltip = s; };
+    win->on_close = [&] { closed = true; };
+    win->add(new gui::Row(name, check), pick, bar, out);
+    go [=] { time::sleep(50); name->text = "딸깍"; check->checked = true; pick->index = 1; bar->value = 40; time::sleep(20); win->close(); }();
+    auto btn = new gui::Button("+1"); int clicks = 0; btn->on_click = [&] { clicks++; }; win->add(btn);
+    btn->click(); btn->click(); cout << clicks << endl;
+    win->run();
+    cout << out->text << " " << changes << out->tooltip << bar->value << closed << win->title << endl;
+}

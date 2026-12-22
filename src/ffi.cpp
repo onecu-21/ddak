@@ -1,0 +1,132 @@
+// C/C++ interop plugin: clang::Interpreter parses the headers, tells us expression types and compiles the wrappers.
+#include "ffi.h"
+#include <clang/AST/ASTContext.h>
+#include <clang/AST/Decl.h>
+#include <clang/AST/DeclCXX.h>
+#include <clang/AST/DeclTemplate.h>
+#include <clang/Basic/DiagnosticOptions.h>
+#include <clang/Frontend/CompilerInstance.h>
+#include <clang/Interpreter/Interpreter.h>
+#include <clang/Sema/Sema.h>
+#include <llvm/ExecutionEngine/Orc/LLJIT.h>
+#include <llvm/Support/TargetSelect.h>
+#include <llvm/Support/raw_ostream.h>
+#include <iostream>
+
+using namespace clang;
+
+namespace {
+// Remembers the first error of the current query.
+struct FirstError : DiagnosticConsumer {
+    std::string msg;
+    void HandleDiagnostic(DiagnosticsEngine::Level l, const Diagnostic& d) override {
+        DiagnosticConsumer::HandleDiagnostic(l, d);
+        if (l < DiagnosticsEngine::Error || !msg.empty()) return;
+        llvm::SmallString<256> b;
+        d.FormatDiagnostic(b);
+        msg = std::string(b);
+    }
+};
+struct Impl : FFI {
+    std::unique_ptr<Interpreter> in;
+    FirstError diag;
+    int n = 0;
+
+    explicit Impl(const std::string& dir) {
+        llvm::InitializeNativeTarget();
+        llvm::InitializeNativeTargetAsmPrinter();
+        IncrementalCompilerBuilder b;
+        static std::vector<std::string> keep = {"-std=c++20", "-w", "-O1", "-fcolor-diagnostics", "-I" + (dir.empty() ? "." : dir), "-resource-dir", DDAK_CLANG_RESOURCE};
+        keep.erase(keep.begin() + 3);
+        std::vector<const char*> args;
+        for (auto& s : keep) args.push_back(s.c_str());
+        b.SetCompilerArgs(args);
+        auto ci = b.CreateCpp();
+        if (!ci) die(ci.takeError());
+        auto i = Interpreter::create(std::move(*ci));
+        if (!i) die(i.takeError());
+        in = std::move(*i);
+        auto& d = diags();
+        d.setClient(&diag, false);
+        std::string err;
+        if (!run(ffiPreamble, err)) { std::cerr << "C++ 연동 준비 실패: " << err << "\n"; exit(1); }
+    }
+    [[noreturn]] void die(llvm::Error e) { std::cerr << "clang 시작 실패: " << llvm::toString(std::move(e)) << "\n"; exit(1); }
+    DiagnosticsEngine& diags() { return const_cast<CompilerInstance*>(in->getCompilerInstance())->getDiagnostics(); }
+    std::string takeErr() { return std::exchange(diag.msg, ""); }
+    bool run(const std::string& code, std::string& err) {
+        diag.msg.clear();
+        if (auto e = in->ParseAndExecute(code)) {
+            std::string m = llvm::toString(std::move(e));
+            err = takeErr();
+            if (err.empty()) err = m;
+            diags().Reset(true);
+            return false;
+        }
+        return true;
+    }
+    bool include(const std::string& line, std::string& err) override { return run(line, err); }
+
+    void classify(QualType q, FType& out, bool top = true) {
+        ASTContext& C = in->getCompilerInstance()->getASTContext();
+        q = q.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+        out = {};
+        if (q->isVoidType()) { out.k = K::Void; return; }
+        if (q->isBooleanType()) { out.k = K::Bool; return; }
+        if (q->isSpecificBuiltinType(BuiltinType::Char_S)) { out.k = K::Char; return; }
+        if (q->isIntegralOrEnumerationType()) { out.k = K::Int; return; }
+        if (q->isFloatingType()) { out.k = K::Double; return; }
+        if (q->isNullPtrType()) { out.k = K::Null; return; }
+        if (q->isArrayType()) q = C.getArrayDecayedType(q);
+        if (auto* p = q->getAs<PointerType>())
+            if (p->getPointeeType()->isSpecificBuiltinType(BuiltinType::Char_S)) { out.k = K::String; return; }
+        PrintingPolicy pp(C.getLangOpts());
+        pp.SuppressTagKeyword = true;
+        pp.FullyQualifiedName = true;
+        std::string name = q.getAsString(pp);
+        if (auto* s = dyn_cast_or_null<ClassTemplateSpecializationDecl>(q->getAsCXXRecordDecl())) {
+            std::string t = s->getQualifiedNameAsString();
+            if (t == "std::basic_string" || t == "std::__cxx11::basic_string") {
+                if (s->getTemplateArgs()[0].getAsType()->isSpecificBuiltinType(BuiltinType::Char_S)) { out.k = K::String; return; }
+            }
+            if (top && t == "std::vector") {
+                FType e;
+                classify(s->getTemplateArgs()[0].getAsType(), e, false);
+                if (e.k == K::Bool || e.k == K::Char || e.k == K::Int || e.k == K::Double || e.k == K::String) { out.k = K::Vector; out.elem = e.k; return; }
+            }
+        }
+        out.k = K::Foreign;
+        out.name = name;
+    }
+    bool query(const std::string& type, FType& out, std::string& err) {
+        diag.msg.clear();
+        std::string id = "__ddak_t" + std::to_string(n++);
+        auto r = in->Parse("using " + id + " = " + type + ";");
+        if (!r) {
+            llvm::consumeError(r.takeError());
+            err = takeErr();
+            diags().Reset(true);
+            return false;
+        }
+        for (Decl* d : r->TUPart->decls())
+            if (auto* t = dyn_cast<TypeAliasDecl>(d); t && t->getName() == id) { classify(t->getUnderlyingType(), out); return true; }
+        err = "타입을 알 수 없습니다";
+        return false;
+    }
+    bool probe(const std::string& e, FType& out, std::string& err) override { return query("decltype(" + e + ")", out, err); }
+    bool probeType(const std::string& t, FType& out, std::string& err) override { return query(t, out, err); }
+    bool compile(const std::string& src, int count, std::string& err) override {
+        if (!run(src, err)) return false;
+        for (int i = 0; i < count; i++) {
+            auto a = in->getSymbolAddressFromLinkerName("ddak_ffi_" + std::to_string(i));
+            if (!a) { err = llvm::toString(a.takeError()); return false; }
+            static std::vector<std::string*> names;
+            names.push_back(new std::string("ffi:" + std::to_string(i)));
+            regNative(names.back()->c_str(), a->toPtr<Native>());
+        }
+        return true;
+    }
+};
+}  // namespace
+
+extern "C" FFI* ddak_ffi_create(const char* dir) { return new Impl(dir); }

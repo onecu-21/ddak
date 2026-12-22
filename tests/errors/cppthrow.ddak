@@ -1,0 +1,3 @@
+// C++ 예외: 펑
+import "../lang/native/shape.hpp";
+int main() { shape::boom(); }

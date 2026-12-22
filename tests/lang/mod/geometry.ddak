@@ -1,0 +1,7 @@
+import "sub/deep";
+struct Point { int x; int y; int sum() { return x + y; } };
+private int hidden() { return 1; }
+int visible() { return hidden() + deep(); }
+int base = 100;
+int peek() { return top; }
+import "../modules";

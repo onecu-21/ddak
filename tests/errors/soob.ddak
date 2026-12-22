@@ -1,0 +1,2 @@
+// 범위를 벗어났습니다
+int main() { string s = "abc"; s[3] = 'x'; }

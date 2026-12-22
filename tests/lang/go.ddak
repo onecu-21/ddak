@@ -1,0 +1,30 @@
+void worker(int id, channel<int> in, channel<string> out) {
+    for (int x : in) out <- to_string(id) + ":" + to_string(x * x);
+}
+struct Acc { int sum; mutex m; void add(int x) { m.lock(); int s = sum; yield(); sum = s + x; m.unlock(); } };
+int main() {
+    channel<int> in; channel<string> out(100);
+    go worker(1, in, out);
+    for (int i = 0; i < 3; i++) in <- i;
+    close(in);
+    cout << <-out << <-out << <-out << endl;
+    wait_group wg; Acc* acc = new Acc();
+    for (int i = 1; i <= 100; i++) { wg.add(1); go [=] { acc->add(i); wg.done(); }(); }
+    wg.wait(); cout << acc->sum << endl;
+    channel<int> a, b(1); channel<bool> quit;
+    go [&] { for (int i = 0; i < 3; i++) a <- i; quit <- true; }();
+    int got = 0; bool run = true;
+    while (run) select {
+        case int x = <-a: got += x + 1;
+        case <-quit: run = false;
+    }
+    cout << got << endl;
+    select { case b <- 5: cout << "sent" << endl; default: cout << "full" << endl; }
+    select { case b <- 6: cout << "sent" << endl; default: cout << "full" << endl; }
+    int y; select { case y = <-b: cout << y << endl; }
+    channel<int> many;
+    for (int i = 0; i < 20000; i++) go [=] { many <- i; }();
+    int s = 0; for (int i = 0; i < 20000; i++) s += <-many;
+    cout << s << endl;
+    channel<vector<int>> cv(1); vector<int> v = {1}; cv <- v; v[0] = 2; cout << <-cv << v << endl;
+}

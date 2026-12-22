@@ -1,0 +1,2 @@
+// 닫힌 channel
+int main() { channel<int> c; close(c); c <- 1; }

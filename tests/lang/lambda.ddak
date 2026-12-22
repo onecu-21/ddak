@@ -1,0 +1,25 @@
+int apply(func<int, int> f, int x) { return f(x); }
+int dbl(int x) { return x * 2; }
+func<int> counter() { int n = 0; return [&] { n++; return n; }; }
+void each(vector<int>& v, func<void, int&> f) { for (auto& x : v) f(x); }
+struct Btn { string name; func<void> on_click; };
+int main() {
+    int k = 10;
+    auto add = [=](int x) { return x + k; };
+    k = 100;
+    cout << add(1) << " " << apply(dbl, 4) << " " << apply([&](int x) { return x * k; }, 2) << endl;
+    auto c = counter(); auto d = counter();
+    c(); c(); cout << c() << d() << endl;
+    int hits = 0; string log;
+    Btn b = {"ok", [&] { hits++; log += "x"; }};
+    b.on_click(); b.on_click(); cout << hits << log << endl;
+    func<int, int> fact = [&](int n) -> int { return n < 2 ? 1 : n * fact(n - 1); };
+    cout << fact(10) << endl;
+    vector<int> v = {1, 2}; each(v, [](int& x) { x += 5; }); cout << v << endl;
+    vector<func<int>> fs; for (int i = 0; i < 3; i++) fs.push_back([=] { return i * i; });
+    for (auto f : fs) cout << f() << " "; cout << endl;
+    vector<int> w = {5, 3, 8}; map<int, int> rank = {{5, 9}, {3, 1}, {8, 4}};
+    sort(w, [&](auto a, auto b) { return rank[a] < rank[b]; }); cout << w << endl;
+    auto outer = [&] { auto inner = [&] { hits += 10; }; inner(); }; outer(); cout << hits << endl;
+    func<void> none = nullptr; cout << (none == nullptr) << endl;
+}

@@ -1,0 +1,10 @@
+import webview; import time;
+int main() {
+    webview::Window w("메모장", 400, 300);
+    string got;
+    w.bind("hello", [](string s) { return "hi " + s; });
+    w.bind("save", [&](string s) { got = s; w.close(); });
+    w.html("<script>hello('딸깍').then(r => save(r + '!'))</script>");
+    w.run();
+    cout << got << endl;
+}

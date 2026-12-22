@@ -1,0 +1,2 @@
+// 없습니다
+import "../lang/mod/geometry"; int main() { hidden(); }

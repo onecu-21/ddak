@@ -1,0 +1,50 @@
+// Entry points used by LLVM-generated code.
+#include "runtime.h"
+#include <unistd.h>
+
+extern "C" void ddak_call_idx(Ctx* c, int64_t i, Slot* args) { ddakCall(c, c->prog->funcs[i], args); }
+extern "C" [[noreturn]] void ddak_err(Ctx* c, int64_t kind, int64_t x, int64_t n) {
+    switch (kind) {
+        case 0: rtError(c, "0으로 나눌 수 없습니다");
+        case 1: rtError(c, "0으로 나눈 나머지를 구할 수 없습니다");
+        case 2: rtError(c, "nullptr에 접근했습니다");
+        default: rtError(c, "인덱스 " + std::to_string(x) + "가 범위를 벗어났습니다 (크기 " + std::to_string(n) + ")");
+    }
+}
+extern "C" void ddak_reg_native(const char* n, void (*f)(void*, Slot*)) { regNative(n, (Native)f); }
+extern "C" int ddak_aot_main(int argc, char** argv, const char* blob, int64_t size, Code* fns) {
+    GC_set_all_interior_pointers(1);
+    GC_INIT();
+    for (int i = 0; i < argc; i++) gArgs.push_back(argv[i]);
+    Program* p = deserialize(std::string(blob, size));
+    for (size_t i = 0; i < p->funcs.size(); i++) p->funcs[i]->native = fns[i];
+    initProgram(p);
+    int rc = runProgram(p, false);
+    fflush(nullptr);
+    _exit(rc);
+}
+void ddakJitSymbols(void (*def)(void*, const char*, void*), void* u) {
+    def(u, "ddak_call_idx", (void*)ddak_call_idx);
+    def(u, "ddak_err", (void*)ddak_err);
+    def(u, "helperTable", (void*)helperTable);
+}
+
+// ---------- used by generated C++ interop code ----------
+extern "C" void* ddak_mkstr(const char* p, unsigned long n) { return mkStr(p, n); }
+extern "C" const char* ddak_strdata(void* s, unsigned long* n) { *n = ((Str*)s)->len; return ((Str*)s)->data; }
+extern "C" void* ddak_mkvec(int kind, unsigned long n, Slot** d) { Vec* v = mkVec(vecOf((K)kind), (int64_t)n); *d = v->data; return v; }
+extern "C" Slot* ddak_vecdata(void* v, unsigned long* n) { *n = ((Vec*)v)->len; return ((Vec*)v)->data; }
+extern "C" void* ddak_object(unsigned long size, void (*destroy)(void*)) {
+    if (!destroy) return GC_MALLOC_UNCOLLECTABLE(size);  // held by C++ callbacks the GC cannot see
+    void* o = GC_MALLOC(size + sizeof(void*));  // the last word belongs to ddak_keep
+    GC_register_finalizer_no_order(o, [](void* p, void* f) { ((void (*)(void*))f)(p); }, (void*)destroy, nullptr, nullptr);
+    return o;
+}
+extern "C" void ddak_keep(void* obj, void** what, int n) {
+    if (GC_base(obj) != obj) return;  // owned by the library
+    void** list = (void**)GC_MALLOC(n * sizeof(void*));
+    for (int i = 0; i < n; i++) list[i] = what[i];
+    *(void***)((char*)obj + GC_size(obj) - sizeof(void*)) = list;
+}
+extern "C" void ddak_callback(Slot fn, Slot* args, int n, Slot* out) { *out = callClosure(currentCtx(), fn, std::vector<Slot>(args, args + n)); }
+extern "C" void ddak_exception(const char* what) { rtError(currentCtx(), std::string("C++ 예외: ") + what); }

@@ -1,0 +1,2 @@
+// 인자가 2개
+int f(int a, int b) { return a; } int main() { f(1); }

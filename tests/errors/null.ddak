@@ -1,0 +1,2 @@
+// nullptr에 접근
+struct N { int v; N* n; }; int main() { N* p = new N{1}; cout << p->n->v; }

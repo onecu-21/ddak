@@ -1,0 +1,22 @@
+struct Node {
+    int val;
+    Node* next;
+};
+
+int add(int a, int b)
+    example (1, 2) -> 3
+{ return a + b; }
+
+memo long long fib(int n) { return n < 2 ? n : fib(n-1) + fib(n-2); }
+
+int main() {
+    vector<string> v = {"b", "a"};
+    sort(v);
+    cout << v[0] << " " << v << endl;
+    Node* head = new Node{1, nullptr};
+    head->next = new Node{2, nullptr};
+    int sum = 0;
+    for (Node* p = head; p; p = p->next) sum += p->val;
+    double pi = 3.14159265;
+    cout << sum << " " << pi:.2 << " " << add(3, 4) << " " << fib(80) << endl;
+}

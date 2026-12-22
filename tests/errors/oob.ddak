@@ -1,0 +1,2 @@
+// 인덱스 5가 범위를 벗어났습니다 (크기 5)
+int main() { vector<int> v(5); int i = 5; cout << v[i]; }

@@ -1,0 +1,2 @@
+// 혹시 'name'?
+int main() { string name; cout << nmae; }

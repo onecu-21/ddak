@@ -1,0 +1,2 @@
+// 참조(&)를 넘길 수 없습니다
+void f(int& x) {} int main() { int a; go f(a); }

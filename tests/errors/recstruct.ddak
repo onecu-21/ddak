@@ -1,0 +1,2 @@
+// 포인터를 쓰세요
+struct A { A a; }; int main() {}

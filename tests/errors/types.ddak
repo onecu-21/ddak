@@ -1,0 +1,2 @@
+// to_string
+int main() { cout << "score: " + 10; }

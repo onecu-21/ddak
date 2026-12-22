@@ -1,0 +1,29 @@
+import <cmath>;
+import <regex>;
+import <sstream>;
+import <algorithm>;
+import "sqlite3.h" link "sqlite3";
+import "native/shape.hpp";
+
+int main() {
+    std::regex re("[0-9]+");
+    string s = "abc 123 de 45";
+    cout << std::regex_replace(s, re, "#") << " " << std::sqrt(2.0) << " " << cos(0.0) << endl;
+    std::smatch m;
+    if (std::regex_search(s, m, re)) { string got = m[0].str(); cout << got << " " << m.position(0) << endl; }
+    std::ostringstream os; os << 42 << " " << s; cout << os.str() << endl;
+    shape::Circle c(2.0); c.scale(1.5); cout << c.area():.3 << " " << c.r << " " << c << endl;
+    auto v = shape::firstSquares(5); cout << v << " " << shape::sum(v) << " " << shape::twice(21) << endl;
+    int n = 1; string t = "x"; shape::fill(n, t); cout << n << t << endl;
+    cout << shape::apply([=](int x) { return x * n; }, 6) << " " << SHAPE_MAX << " " << shape::Red + 1 << endl;
+    sqlite3* db = nullptr;
+    if (sqlite3_open(":memory:", &db) != SQLITE_OK) return 1;
+    sqlite3_exec(db, "create table t(a); insert into t values (7),(8);", nullptr, nullptr, nullptr);
+    sqlite3_stmt* st = nullptr;
+    string q = "select a from t";
+    sqlite3_prepare_v2(db, q, -1, &st, nullptr);
+    int sum = 0;
+    while (sqlite3_step(st) == SQLITE_ROW) sum += sqlite3_column_int(st, 0);
+    sqlite3_finalize(st); sqlite3_close(db);
+    cout << sum << endl;
+}

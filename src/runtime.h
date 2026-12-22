@@ -1,0 +1,219 @@
+#pragma once
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <string>
+#include <unordered_map>
+#include <vector>
+#define GC_THREADS
+#include <gc/gc.h>
+#include <gc/gc_allocator.h>
+#include <gc/gc_cpp.h>
+
+// ---------- types (shared by the compiler and the runtime) ----------
+enum class K : uint8_t {
+    Void, Bool, Char, Int, Double, String, Vector, Map, Struct, Pointer, Channel, Func,
+    WaitGroup, Mutex, Json, Foreign, Native, Null
+};
+
+struct Type {
+    K k = K::Void;
+    Type* elem = nullptr;               // Vector/Channel/Pointer/Map value/Func return
+    Type* key = nullptr;                // Map key
+    std::string name;                   // Struct/Foreign/Native
+    std::vector<std::string> fieldNames;
+    std::vector<Type*> fields;          // Struct fields / Func params
+    int id = 0;
+    bool isObj() const { return k == K::String || k == K::Vector || k == K::Map || k == K::Struct; }
+    std::string str() const;
+};
+
+union Slot {
+    int64_t i;
+    double d;
+    void* p;
+};
+
+// ---------- heap objects ----------
+struct Str { int64_t len, cap; char* data; };
+struct Vec { Type* t; int64_t len, cap; Slot* data; };
+struct StructObj { Type* t; Slot f[1]; };
+struct SlotLess {
+    K k;
+    bool operator()(const Slot& a, const Slot& b) const;
+};
+using MapTree = std::map<Slot, Slot, SlotLess, gc_allocator<std::pair<const Slot, Slot>>>;
+struct MapObj { Type* t; MapTree m; MapObj(Type* ty) : t(ty), m(SlotLess{ty->key->k}) {} };
+struct Function;
+struct Closure { Function* fn; int64_t ncap; Slot caps[1]; };
+struct NativeObj { void* ptr; Type* t; void* extra; };
+
+struct JsonVal {
+    enum T : uint8_t { Null, Bool, Num, Str, Arr, Obj } t = Null;
+    bool isInt = false;
+    int64_t i = 0;
+    double d = 0;
+    ::Str* s = nullptr;
+    std::vector<JsonVal*, gc_allocator<JsonVal*>> arr;
+    std::vector<std::pair<::Str*, JsonVal*>, gc_allocator<std::pair<::Str*, JsonVal*>>> obj;
+};
+
+// ---------- bytecode ----------
+#define INLINE_OPS(X) \
+    X(NOP) X(CONSTI) X(MOV) X(ADDI) X(SUBI) X(MULI) X(ADDF) X(SUBF) X(MULF) X(DIVF) \
+    X(EQI) X(NEI) X(LTI) X(LEI) X(EQF) X(NEF) X(LTF) X(LEF) X(NOT) X(NEGI) X(NEGF) \
+    X(ANDI) X(ORI) X(XORI) X(SHLI) X(SHRI) X(INVI) X(I2F) X(F2I) X(TRUNC8) X(JMP) X(JZ) X(JNZ) \
+    X(LOAD) X(STORE) X(ADDR) X(INC) X(LEN) X(CALL) X(RET)
+#define HELPER_OPS(X) \
+    X(DIVI) X(MODI) X(CONSTS) X(COPY) X(DEFAULT) X(EQ) X(SLT) X(CONCAT) X(APPEND) X(TOSTR) \
+    X(GLOBAL) X(NEWSTRUCT) X(FIELD) X(FIELDADDR) X(NEWVEC) X(VECGET) X(VECADDR) X(SGETC) X(SSETC) \
+    X(MAPADDR) X(CALLNAT) X(CALLV) X(CLOSURE) X(SPAWN) X(BOX) X(PRINT) X(ENDL) X(READ) X(EOFCHK) \
+    X(NEWCHAN) X(SEND) X(RECV) X(SELECT) X(NEWWG) X(NEWMUTEX) X(WATCH) X(TRACE) X(EXAMPLE) \
+    X(NULLCHK) X(ITERMAP) X(JSON2T) X(T2JSON) X(NORETURN)
+
+enum Op : uint8_t {
+#define X(n) OP_##n,
+    INLINE_OPS(X) OP_FIRST_HELPER, OP_HELPER_BASE_ = OP_FIRST_HELPER - 1, HELPER_OPS(X)
+#undef X
+    OP_COUNT
+};
+
+struct Instr {
+    Op op;
+    int32_t a = 0, b = 0, c = 0;
+    int64_t imm = 0;
+    int32_t line = 0, file = 0;
+};
+
+struct Ctx;
+using Code = void (*)(Ctx*, Slot*);
+using Helper = void (*)(Ctx*, Slot*, int64_t a, int64_t b, int64_t c, int64_t imm);
+using Native = void (*)(Ctx*, Slot*);
+extern Helper helperTable[OP_COUNT];
+
+struct MemoCache;
+struct Function {
+    std::string name;
+    int nparams = 0;
+    int nregs = 0;
+    bool memo = false;
+    bool hasLoop = false;
+    int retType = -1;
+    std::vector<K> paramKinds;
+    std::vector<Instr> code;
+    // runtime
+    Code native = nullptr;
+    int calls = 0;
+    bool jitFailed = false;
+    MemoCache* cache = nullptr;
+};
+
+struct Program {
+    std::vector<Type*> types;
+    std::vector<std::string> strs;
+    std::vector<Function*> funcs;
+    std::vector<std::string> natives;
+    std::vector<std::string> modules;    // builtin modules used (gui, webview are plugins)
+    std::vector<std::string> files, sources;
+    std::vector<std::string> links;
+    std::string ffiSource;               // generated C++ wrappers
+    std::vector<int> initFuncs;
+    int nglobals = 0;
+    int mainFunc = -1;
+    std::vector<int> examples;
+    // runtime
+    std::vector<Native> nativePtrs;
+    Slot* globals = nullptr;
+};
+
+struct Ctx {
+    Program* prog;
+    Slot* globals;
+    Slot* regsEnd;
+    char* stackLimit;
+    int64_t line = 0, file = 0;
+    Slot* spare = nullptr;
+    int64_t spareSize = 0;
+};
+
+// ---------- runtime API ----------
+extern Program* gProg;
+extern bool gRewind;
+extern void (*gJitHook)(Function*);
+extern std::vector<std::string> gArgs;
+
+[[noreturn]] void rtError(Ctx* c, const std::string& msg);
+void ddakCall(Ctx* c, Function* f, Slot* args);
+void vmRun(Ctx* c, Function* f, Slot* R);
+Slot callClosure(Ctx* c, Slot clo, const std::vector<Slot>& args);  // from native code
+void initProgram(Program* p);
+int runProgram(Program* p, bool runExamples);
+
+std::string serialize(const Program& p);
+Program* deserialize(const std::string& blob);
+
+Str* mkStr(const char* s, size_t n);
+inline Str* mkStr(const std::string& s) { return mkStr(s.data(), s.size()); }
+inline std::string toStd(Slot s) { auto* x = (Str*)s.p; return std::string(x->data, x->len); }
+void strAppend(Str* s, const char* d, size_t n);
+Vec* mkVec(Type* t, int64_t n);
+void vecPush(Vec* v, Slot x);
+Slot deepCopy(Type* t, Slot s);
+Slot defaultVal(Type* t);
+bool deepEq(Type* t, Slot a, Slot b);
+std::string display(Type* t, Slot s, bool nested = false);
+StructObj* mkStruct(Type* t);
+Type* findType(K k, const std::string& name);
+Type* vecOf(K elem);
+inline Slot SI(int64_t v) { Slot s; s.i = v; return s; }
+inline Slot SD(double v) { Slot s; s.d = v; return s; }
+inline Slot SP(void* v) { Slot s; s.p = v; return s; }
+
+void regNative(const char* name, Native f);
+Native findNative(const std::string& name);
+struct NativeReg { NativeReg(const char* n, Native f) { regNative(n, f); } };
+#define DDAK_CAT2(a, b) a##b
+#define DDAK_CAT(a, b) DDAK_CAT2(a, b)
+#define NATIVE_IMPL(name, fn) \
+    static void fn(Ctx*, Slot*); \
+    static NativeReg DDAK_CAT(reg_, fn)(name, fn); \
+    static void fn([[maybe_unused]] Ctx* c, [[maybe_unused]] Slot* a)
+#define NATIVE(name) NATIVE_IMPL(name, DDAK_CAT(nat_, __LINE__))
+
+JsonVal* jsonParse(Ctx* c, const std::string& s);
+std::string jsonDump(JsonVal* v, int indent, int depth = 0);
+JsonVal* toJson(Type* t, Slot s);
+Slot fromJson(Ctx* c, Type* t, JsonVal* v);
+
+const char* modulePrelude(const std::string& name);  // nullptr when unknown
+void loadPlugin(const std::string& module);
+
+// ---------- scheduler ----------
+struct Chan;
+struct Goroutine;
+void schedRunMain(void (*f)(Ctx*));
+void spawn(Ctx* c, Function* f, const std::vector<Slot>& args, Slot clo);
+void spawnNative(void (*f)(Ctx*, void*), void* gcData);  // runs C++ code as a goroutine
+Ctx* currentCtx();
+void onMainStack(const std::function<void()>& f);  // for libraries that check the thread's stack bounds
+void yieldNow();
+void sleepMs(double ms);
+void waitFd(int fd, bool write);          // park until ready
+Goroutine* currentG();
+void park();                              // someone must call ready()
+void ready(Goroutine* g);
+void rtFlush();
+struct pollfd;
+extern int (*gCurlPoll)(pollfd* fds, int n, int timeoutMs);  // set while transfers are active
+bool stdinLine(std::string& out);
+
+Chan* mkChan(Type* t, int64_t cap);
+void chanSend(Ctx* c, Chan* ch, Slot v);
+bool chanRecv(Ctx* c, Chan* ch, Slot* out);
+void chanClose(Ctx* c, Chan* ch);
+int64_t chanLen(Chan* ch);
+int chanSelect(Ctx* c, Slot* chans, Slot* vals, int64_t n, int64_t sendMask, bool hasDefault, Slot* out);
+Type* chanType(Chan* ch);
+void* mkWaitGroup();
+void* mkMutex();
