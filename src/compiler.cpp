@@ -3,6 +3,7 @@
 #include "parser.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -1716,7 +1717,7 @@ struct Compiler {
                     std::string l = foreignList(args, 0, as);
                     return foreign(n + "(" + l + ")", as, e->pos);
                 }
-                std::vector<std::string> ns = {"sort", "swap", "min", "max", "abs", "to_string", "stoi", "stod", "sqrt", "pow", "getline", "reverse", "exit", "assert", "close", "join"};
+                std::vector<std::string> ns = {"sort", "swap", "min", "max", "abs", "to_string", "stoi", "stod", "sqrt", "pow", "getline", "reverse", "exit", "assert", "close", "join", "lower_bound", "upper_bound", "accumulate", "max_element", "min_element", "unique", "next_permutation", "count", "find", "fill", "remove", "rotate", "gcd", "lcm", "clamp", "sum"};
                 for (auto& [k, y] : F->m->syms) if (y.f) ns.push_back(k);
                 for (auto* o : F->m->open) for (auto& [k, y] : o->syms) if (y.f && !y.priv) ns.push_back(k);
                 fail(c->pos, "'" + n + "'라는 함수가 없습니다" + suggest(n, ns));
@@ -1760,7 +1761,7 @@ struct Compiler {
             else if (is("back")) s = {{}, E, false, "vector.back"};
             else if (is("front")) s = {{}, E, false, "vector.front"};
             else if (is("insert")) s = {{tInt, E}, tVoid, true, "vector.insert"};
-            else if (is("erase")) s = {{tInt}, tVoid, true, "vector.erase"};
+            else if (is("erase")) s = {{tInt, tInt}, tVoid, true, "vector.erase", 1};
             else if (is("resize")) s = {{tInt, E}, tVoid, true, "vector.resize", 1};
             else if (is("contains")) s = {{E}, tBool, false, "vector.contains"};
             else if (is("find")) s = {{E}, tInt, false, "vector.find"};
@@ -1871,6 +1872,7 @@ struct Compiler {
             else {
                 int r = alloc();
                 if (n == "substr") emit(OP_CONSTI, r, 0, 0, INT64_MAX);
+                else if (n == "erase") emit(OP_CONSTI, r, 0, 0, INT64_MIN);
                 else if (n == "dump") emit(OP_CONSTI, r, 0, 0, -1);
                 else emit(OP_DEFAULT, r, 0, 0, s.ps[i]->id);
                 rs.push_back(r);
@@ -1934,6 +1936,17 @@ struct Compiler {
             return true;
         }
         if (n == "min" || n == "max") {
+            if (a.size() == 1 && a[0]->kind == Ex::Init && !a[0]->type && !a[0]->a.empty()) {  // max({a, b, c})
+                Type* t = typeOf(a[0]->a[0], nullptr);
+                for (auto& y : a[0]->a) if (num(t) && typeOf(y, nullptr)->k == K::Double) t = tDouble;
+                if (!sortable(t)) fail(e->pos, t->str() + "은(는) 비교할 수 없습니다");
+                Val v = braces(vec(t), a[0]->a, a[0]->pos, -1);
+                int l = constI(0, tInt, -1).r, r = constI((int64_t)a[0]->a.size(), tInt, -1).r;
+                int i = callNat("algo." + n + "_element", {v.r, l, r}, tInt).r, d = alloc();
+                emit(OP_VECGET, d, v.r, i);
+                out = {t, d, false};
+                return true;
+            }
             need(2);
             Val x = expr(a[0]);
             int r = alloc();
@@ -1967,27 +1980,16 @@ struct Compiler {
             out = {tVoid, -1, true};
             return true;
         }
-        if (n == "sort" || n == "reverse") {
-            std::vector<ExprP> x = a;
-            auto it = [&](ExprP p, const char* w) { return p->kind == Ex::Call && p->a[0]->kind == Ex::Member && p->a[0]->text == w; };
-            if (x.size() >= 2 && it(x[0], "begin") && it(x[1], "end")) { x[0] = x[0]->a[0]->a[0]; x.erase(x.begin() + 1); }
-            if (x.empty() || x.size() > (n == "sort" ? 2 : 1)) fail(e->pos, n == "sort" ? "sort(v) 또는 sort(v, 비교 함수)로 쓰세요" : "reverse(v)로 쓰세요");
-            if (constRoot(x[0])) constError(x[0]);
-            Val v = expr(x[0]);
-            if (v.t->k != K::Vector && !(n == "reverse" && v.t->k == K::String)) fail(e->pos, n + "는 vector에 쓸 수 있습니다");
-            if (x.size() == 2) {
-                Type* ft = func(tBool, {v.t->elem, v.t->elem}, {false, false});
-                int r = shared(x[1], ft).r;
-                at = e->pos;
-                callNat("sort_by", {v.r, r}, tVoid);
-            } else {
-                if (n == "sort" && !sortable(v.t->elem)) fail(e->pos, v.t->elem->str() + "은(는) 비교할 수 없습니다. 비교 함수를 넘기세요: sort(v, [](auto a, auto b) { return ...; })");
-                callNat(n == "sort" ? "sort" : v.t->k == K::String ? "string.reverse" : "vector.reverse", {v.r}, tVoid);
-            }
-            changed(x[0]);
-            out = {tVoid, -1, true};
+        if (n == "gcd" || n == "lcm") { need(2); int x = shared(a[0], tInt).r, y = shared(a[1], tInt).r; at = e->pos; out = callNat(n, {x, y}, tInt); return true; }
+        if (n == "clamp") {
+            need(3);
+            auto lo = std::make_shared<Expr>(*e), hi = std::make_shared<Expr>(*e);
+            lo->a = {nameExpr("max", e->pos), a[0], a[1]};
+            hi->a = {nameExpr("min", e->pos), lo, a[2]};
+            out = expr(hi);
             return true;
         }
+        if (algorithm(n, e, a, out)) return true;
         if (n == "getline") {
             need(2);
             if (!isStream(a[0], "cin")) {
@@ -2032,6 +2034,99 @@ struct Compiler {
         }
         return false;
     }
+    // Index-based <algorithm>: f(v, ...) works on everything, f(v, l, r, ...) on [l, r).
+    // Positions come back as indexes; "not found" is -1.
+    bool algorithm(const std::string& n, ExprP e, const std::vector<ExprP>& args, Val& out) {
+        struct Algo { const char *a, *b; char ret; bool mut, order; };  // argument kinds: x value, p predicate, c comparator, m middle index ...
+        static const std::map<std::string, Algo> table = {
+            {"sort", {"", "c", 'v', true, true}}, {"stable_sort", {"", "c", 'v', true, true}}, {"nth_element", {"m", nullptr, 'v', true, true}},
+            {"is_sorted", {"", "c", 'b', false, true}}, {"max_element", {"", "c", 'i', false, true}}, {"min_element", {"", "c", 'i', false, true}},
+            {"lower_bound", {"x", "xc", 'i', false, true}}, {"upper_bound", {"x", "xc", 'i', false, true}}, {"binary_search", {"x", "xc", 'b', false, true}},
+            {"next_permutation", {"", nullptr, 'b', true, true}}, {"prev_permutation", {"", nullptr, 'b', true, true}},
+            {"reverse", {"", nullptr, 'v', true, false}}, {"rotate", {"m", nullptr, 'v', true, false}}, {"shuffle", {"", nullptr, 'v', true, false}},
+            {"find", {"x", nullptr, 'i', false, false}}, {"find_if", {"p", nullptr, 'i', false, false}},
+            {"count", {"x", nullptr, 'i', false, false}}, {"count_if", {"p", nullptr, 'i', false, false}},
+            {"any_of", {"p", nullptr, 'b', false, false}}, {"all_of", {"p", nullptr, 'b', false, false}}, {"none_of", {"p", nullptr, 'b', false, false}},
+            {"for_each", {"f", nullptr, 'v', false, false}}, {"transform", {"t", nullptr, 'v', true, false}},
+            {"fill", {"x", nullptr, 'v', true, false}}, {"iota", {"x", nullptr, 'v', true, false}}, {"partial_sum", {"", nullptr, 'v', true, false}},
+            {"unique", {"", "c", 'i', true, false}}, {"remove", {"x", nullptr, 'i', true, false}}, {"remove_if", {"p", nullptr, 'i', true, false}},
+            {"accumulate", {"s", "so", 's', false, false}}, {"sum", {"", nullptr, 's', false, false}},
+        };
+        auto found = table.find(n);
+        if (found == table.end()) return false;
+        const Algo& al = found->second;
+        std::vector<ExprP> x = args;
+        auto it = [&](ExprP p, const char* w) { return p->kind == Ex::Call && p->a[0]->kind == Ex::Member && p->a[0]->text == w; };
+        if (x.size() >= 2 && it(x[0], "begin") && it(x[1], "end")) { x[0] = x[0]->a[0]->a[0]; x.erase(x.begin() + 1); }
+        size_t na = strlen(al.a), nb = al.b ? strlen(al.b) : na, k = x.empty() ? 0 : x.size() - 1;
+        bool ranged = k > nb;
+        size_t extra = ranged ? k - 2 : k;
+        Type* t = x.empty() || (x[0]->kind == Ex::Init && !x[0]->type) ? nullptr : typeOf(x[0], nullptr);
+        bool ok = t && (t->k == K::Vector || t->k == K::String);
+        if (F->m->foreign && (!ok || (extra != na && extra != nb))) return false;  // a C/C++ function of the same name
+        if (!t) fail(e->pos, n + "의 첫 인자는 vector나 string 변수여야 합니다");
+        if (!ok) fail(e->pos, n + "은(는) vector와 string에 쓸 수 있습니다. " + t->str() + "에는 쓸 수 없습니다");
+        if (x.size() > 1 && it(x[1], "begin")) fail(x[1]->pos, "반복자 대신 인덱스를 쓰세요: " + n + "(v, l, r)");
+        if (extra != na && extra != nb) {
+            bool mid = !strcmp(al.a, "m");
+            auto form = [&](const char* s, bool r) {
+                std::string o = n + "(v" + (r ? mid ? ", l, 가운데, r" : ", l, r" : mid ? ", 가운데" : "");
+                for (; *s; s++) if (*s != 'm') o += *s == 'x' ? ", 값" : *s == 's' ? ", 초기값" : *s == 'c' ? ", 비교 함수" : ", 함수";
+                return o + ")";
+            };
+            std::string h = form(al.a, false) + ", " + form(al.a, true);
+            if (al.b) h += ", " + form(al.b, false) + ", " + form(al.b, true);
+            fail(e->pos, "인자 개수가 맞지 않습니다. 쓸 수 있는 형태: " + h);
+        }
+        const char* spec = extra == na ? al.a : al.b;
+        if (al.mut && constRoot(x[0])) constError(x[0]);
+        Val v = expr(x[0]);
+        int str = -1;
+        if (t->k == K::String) { str = v.r; v = callNat("algo.chars", {str}, vec(tChar)); }
+        Type* E = v.t->elem;
+        bool cmp = strchr(spec, 'c');
+        if (al.order && !cmp && !sortable(E)) fail(e->pos, E->str() + "은(는) 비교할 수 없습니다. 비교 함수를 넘기세요: " + n + "(v, ..., [](auto a, auto b) { return ...; })");
+        if ((n == "iota" || n == "partial_sum" || n == "sum") && (!num(E) || E->k == K::Bool)) fail(e->pos, n + "은(는) 숫자 vector에만 쓸 수 있습니다");
+        std::vector<int> rs = {v.r};
+        size_t p = 1;
+        auto index = [&]() { int r = alloc(); mov(r, shared(x[p], tInt).r); F->top = r + 1; p++; return r; };
+        auto length = [&]() { int r = alloc(); emit(OP_LEN, r, v.r, 0, offsetof(Vec, len)); return r; };
+        if (*spec == 'm') {  // (v, m) or (v, l, m, r), the order C++ uses
+            int l = ranged ? index() : constI(0, tInt, -1).r, m = index();
+            rs = {v.r, l, m, ranged ? index() : length()};
+        } else if (ranged) { int l = index(); rs = {v.r, l, index()}; }
+        else { int l = constI(0, tInt, -1).r; rs = {v.r, l, length()}; }
+        Type* R = al.ret == 'i' ? tInt : al.ret == 'b' ? tBool : tVoid;
+        for (const char* s = spec; *s; s++) {
+            if (*s == 'm') continue;
+            int r = alloc();
+            Type* ft = *s == 'c' ? func(tBool, {E, E}, {false, false}) : *s == 'p' ? func(tBool, {E}, {false}) : *s == 'f' ? func(tVoid, {E}, {false}) : func(E, {E}, {false});
+            if (*s == 'x') into(x[p], E, r);
+            else if (*s == 's') { Val i = own(expr(x[p])); R = i.t->k == K::Char || i.t->k == K::Bool ? tInt : i.t; mov(r, i.r); }
+            else if (*s == 'o') mov(r, shared(x[p], func(R, {R, E}, {false, false})).r);
+            else mov(r, shared(x[p], ft).r);
+            F->top = r + 1;
+            rs.push_back(r);
+            p++;
+        }
+        if (n == "sum") { R = E->k == K::Double ? tDouble : tInt; rs.push_back(constI(0, tInt, -1).r); }
+        if (al.ret == 's' && !strchr(spec, 'o')) {
+            if (!(num(R) && num(E)) && !(R == tString && (E == tString || E == tChar))) fail(e->pos, E->str() + "을(를) " + R->str() + "에 더할 수 없습니다. 더하는 함수를 넘기세요");
+            rs.push_back(constI((int64_t)R->k, tInt, -1).r);
+        }
+        at = e->pos;
+        std::string native = n == "stable_sort" ? "sort" : n == "sum" ? "accumulate" : n;
+        out = callNat("algo." + native + (spec != al.a ? "2" : ""), rs, R);
+        if (al.mut) {
+            int keep = out.r;
+            if (str >= 0) callNat("algo.unchars", {str, v.r}, tVoid);
+            changed(x[0]);
+            out.r = keep;
+        }
+        if (R->k == K::Void) out.r = -1;
+        return true;
+    }
+    static ExprP nameExpr(const std::string& n, Pos pos) { auto x = std::make_shared<Expr>(); x->kind = Ex::Name; x->pos = pos; x->text = n; return x; }
     bool sortable(Type* t) {
         if (num(t) || t->k == K::String) return true;
         if (t->k == K::Vector) return sortable(t->elem);

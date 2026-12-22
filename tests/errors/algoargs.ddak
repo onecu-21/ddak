@@ -1,0 +1,2 @@
+// sort(v, l, r)
+int main() { vector<int> v(3); sort(v, 1, 2, 3, 4); }

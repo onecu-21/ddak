@@ -1,0 +1,26 @@
+int seed = 1;
+int rnd(int n) { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 65536 % n; }
+void show(vector<int> v) { for (int x : v) cout << x << ","; cout << endl; }
+int main() {
+    for (int round = 0; round < 60; round++) {
+        int n = rnd(12); vector<int> v;
+        for (int i = 0; i < n; i++) v.push_back(rnd(8));
+        int l = rnd(n + 1), r = l + rnd(n - l + 1), x = rnd(8);
+        show(v); cout << l << " " << r << " " << x << endl;
+        cout << count(v, x) << count(v, l, r, x) << find(v, x) << " " << find(v, l, r, x) << " " << max_element(v, l, r) << " " << min_element(v, l, r) << " " << is_sorted(v, l, r) << endl;
+        cout << count_if(v, l, r, [=](int a) { return a > x; }) << find_if(v, l, r, [=](int a) { return a > x; }) << any_of(v, [=](int a) { return a == x; }) << all_of(v, l, r, [=](int a) { return a < x; }) << none_of(v, l, r, [=](int a) { return a < x; }) << endl;
+        cout << accumulate(v, 0) << " " << accumulate(v, l, r, 100) << " " << accumulate(v, l, r, 1, [](int s, int a) { return s * 3 + a; }) << endl;
+        auto w = v; sort(w, l, r); show(w); cout << lower_bound(w, l, r, x) << upper_bound(w, l, r, x) << binary_search(w, l, r, x) << endl;
+        w = v; sort(w, l, r, [](int a, int b) { return a > b; }); show(w);
+        cout << lower_bound(w, l, r, x, [](int a, int b) { return a > b; }) << upper_bound(w, l, r, x, [](int a, int b) { return a > b; }) << binary_search(w, l, r, x, [](int a, int b) { return a > b; }) << is_sorted(w, l, r, [](int a, int b) { return a > b; }) << max_element(w, l, r, [](int a, int b) { return a > b; }) << endl;
+        w = v; stable_sort(w, l, r, [](int a, int b) { return a / 3 < b / 3; }); show(w);
+        w = v; reverse(w, l, r); show(w);
+        w = v; if (l < r) { int m = l + rnd(r - l); rotate(w, l, m, r); show(w); w = v; nth_element(w, l, m, r); cout << w[m] << endl; }
+        w = v; cout << next_permutation(w, l, r); show(w); w = v; cout << prev_permutation(w, l, r); show(w);
+        w = v; unique(w, l, r); show(w); w = v; unique(w); show(w); w = v; unique(w, l, r, [](int a, int b) { return a / 2 == b / 2; }); show(w);
+        w = v; remove(w, x); show(w); w = v; remove_if(w, l, r, [](int a) { return a % 2 == 0; }); show(w);
+        w = v; fill(w, l, r, x); show(w); w = v; iota(w, l, r, x); show(w); w = v; partial_sum(w, l, r); show(w);
+        w = v; transform(w, l, r, [](int a) { return a * a; }); show(w);
+        cout << gcd(x * 6, l * 4) << " " << lcm(x, l) << " " << clamp(x, 2, 5) << max({x, l, r}) << min({x, l, r}) << endl;
+    }
+}

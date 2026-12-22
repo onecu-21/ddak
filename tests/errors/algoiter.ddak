@@ -1,0 +1,2 @@
+// 반복자 대신 인덱스를 쓰세요
+int main() { vector<int> v(3); sort(v, v.begin(), v.end()); }

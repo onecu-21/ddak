@@ -25,6 +25,19 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 - `vector`는 C++ 방식: 대입은 값 복사, 공유는 참조 `&`
 - [제안] 범위를 벗어나면 줄 번호와 함께 에러
 
+## 알고리즘 [확정: 내장, 범위는 인덱스]
+
+- import 없이 사용. 반복자 대신 인덱스 `[l, r)`: `sort(v)`, `sort(v, l, r)`, `sort(v, l, r, 비교 함수)`
+- `vector`와 `string`에 사용. 위치를 돌려주는 함수는 인덱스를 돌려줌
+- 못 찾으면 `-1` (`find`, `find_if`, 빈 범위의 `max_element`). `lower_bound`, `upper_bound`는 C++처럼 `r`
+- 정렬/탐색: `sort` `stable_sort` `nth_element` `is_sorted` `lower_bound` `upper_bound` `binary_search` `max_element` `min_element` `next_permutation` `prev_permutation`
+- 세기/찾기: `find` `find_if` `count` `count_if` `any_of` `all_of` `none_of`
+- 바꾸기: `reverse` `rotate` `shuffle` `fill` `iota` `transform` `partial_sum` `unique` `remove` `remove_if`
+- 계산: `accumulate` `sum` `for_each` `gcd` `lcm` `clamp` `max({a, b, c})`
+- `unique`, `remove`, `remove_if`는 C++과 달리 크기까지 줄이고, 지운 개수를 돌려줌
+- `transform`, `partial_sum`은 그 자리에서 바꿈
+- `rotate(v, l, 가운데, r)`, `nth_element(v, l, 가운데, r)`는 C++과 같은 순서. `v.erase(l, r)`도 됨
+
 ## 메모리 [확정: GC]
 
 - `new`만 사용, `delete` 없음
@@ -53,6 +66,13 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 - [제안] `http` 서버는 cpp-httplib (libcurl은 클라이언트 전용)
 - [제안] 필수: `json`, `fs`, `os`, `time`
 - [제안] 다음: `regex`, `random`, `thread` / 나중: `sqlite`, `crypto`
+
+### `kv` 저장소
+
+- `kv::Store db("a.db");` 파일에 남는 키-값 저장소 (SQLite). `":memory:"`는 메모리에만
+- 값은 json으로 바꿀 수 있는 것 모두 (`struct`, `vector` 포함): `db.set("u", user); User u = db.get("u");`
+- 없는 키는 `null`, 기본값은 `db.get("n", 0)`
+- `has` `remove` `incr(키)` `incr(키, 수)` `keys(접두사)` `items(접두사)` `size` `clear` `close`
 
 ## 동시성 [확정: Go 방식]
 

@@ -1,0 +1,15 @@
+struct P { string n; int a; };
+int main() {
+    string s = "banana"; sort(s); cout << s << " "; reverse(s, 0, 3); cout << s << " " << count(s, 'a') << " " << unique(s) << s << " " << max_element(s) << endl;
+    string p = "abc"; int c = 0; do c++; while (next_permutation(p)); cout << c << p << accumulate(p, string("<")) << endl;
+    vector<string> w = {"b", "c", "a", "b"}; sort(w, 0, 3); cout << w << find(w, "c") << lower_bound(w, 0, 3, "b") << accumulate(w, string("")) << count(w, "b") << endl;
+    vector<P> q = {{"x", 3}, {"y", 1}, {"z", 2}}; sort(q, 1, 3, [](auto a, auto b) { return a.a > b.a; }); cout << q << q[max_element(q, [](auto a, auto b) { return a.a < b.a; })].n << endl;
+    cout << find_if(q, [](auto e) { return e.n == "z"; }) << accumulate(q, 0, [](int t, P e) { return t + e.a; }) << remove_if(q, [](auto e) { return e.a == 1; }) << q.size() << endl;
+    vector<double> d = {1.5, 0.5, 2.5}; cout << sum(d) << " " << sum(d, 0, 2) << " " << accumulate(d, 0) << " " << accumulate(d, 0.0) << " " << max({1, 2.5}) << min({"b", "a"}) << endl;
+    vector<vector<int>> g = {{2, 1}, {1, 9}, {1, 2}}; sort(g, 0, 2); cout << g << endl; sort(g); cout << g << endl; fill(g, 1, 3, {7}); g[1].push_back(8); cout << g << endl;
+    vector<int> v(5); iota(v, 1); int t = 0; for_each(v, [&](int x) { t += x; }); v.erase(1, 3); cout << t << v; v.erase(0); cout << v << endl;
+    vector<int> sh(50); iota(sh, 0); auto was = sh; shuffle(sh); cout << (sh != was); sort(sh); cout << (sh == was) << endl;
+    vector<int> x = {3, 1, 2}; sort(x.begin(), x.end()); cout << x; auto [err] = sort(x, 1, 9); cout << err << endl;
+    vector<int> e; cout << max_element(e) << sum(e) << binary_search(e, 1) << any_of(e, [](int a) { return true; }) << endl;
+    vector<int> h = {5, 4, 3, 2, 1}; cout << count_if(h, [&](int a) { h.clear(); return true; }) << h.size() << endl;
+}

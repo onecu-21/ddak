@@ -89,6 +89,23 @@ native Db {
     void close();
 };
 )"},
+{"kv", R"(
+import json;
+native Store {
+    void init(string path);
+    void set(string key, json::Value value);
+    json::Value get(string key, json::Value fallback);
+    bool has(string key);
+    bool remove(string key);
+    int incr(string key);
+    int incr__2(string key, int by);
+    vector<string> keys(string prefix);
+    map<string, json::Value> items(string prefix);
+    int size();
+    void clear();
+    void close();
+};
+)"},
 {"http", R"(
 struct Request { string method; string path; string query; map<string, string> headers; string body; };
 struct Response { int status; string body; map<string, string> headers; };
@@ -278,7 +295,7 @@ NATIVE("time::format") {
     char buf[512];
     a[0].p = mkStr(buf, strftime(buf, sizeof buf, f.c_str(), &r));
 }
-static std::mt19937_64& rng() { static std::mt19937_64 g(std::random_device{}()); return g; }
+std::mt19937_64& rng() { static std::mt19937_64 g(std::random_device{}()); return g; }
 NATIVE("random::range") {
     if (a[0].i > a[1].i) rtError(c, "random::range의 범위가 거꾸로입니다");
     a[0].i = std::uniform_int_distribution<int64_t>(a[0].i, a[1].i)(rng());
@@ -402,3 +419,86 @@ NATIVE("sqlite::Db.query") {
     if (rc != SQLITE_DONE) rtError(c, "sqlite: " + e);
     a[0].p = out;
 }
+
+// ---------- kv ----------
+// One SQLite table. Keys are raw bytes in order, values are JSON text.
+struct Stmt {
+    Ctx* c;
+    sqlite3* d;
+    sqlite3_stmt* s = nullptr;
+    Stmt(Ctx* c, sqlite3* d, const char* sql) : c(c), d(d) { if (sqlite3_prepare_v2(d, sql, -1, &s, nullptr) != SQLITE_OK) rtError(c, std::string("kv: ") + sqlite3_errmsg(d)); }
+    ~Stmt() { sqlite3_finalize(s); }
+    Stmt& bind(int i, const std::string& v) { sqlite3_bind_blob64(s, i, v.data(), v.size(), SQLITE_TRANSIENT); return *this; }
+    bool row() {
+        int rc = sqlite3_step(s);
+        if (rc != SQLITE_ROW && rc != SQLITE_DONE) rtError(c, std::string("kv: ") + sqlite3_errmsg(d));
+        return rc == SQLITE_ROW;
+    }
+    std::string text(int i) { auto* p = (const char*)sqlite3_column_blob(s, i); return std::string(p ? p : "", sqlite3_column_bytes(s, i)); }
+};
+NATIVE("kv::Store.init") {
+    std::string path = STR(0);
+    sqlite3* d = nullptr;
+    char* e = nullptr;
+    if (sqlite3_open(path.c_str(), &d) != SQLITE_OK || (sqlite3_busy_timeout(d, 5000), false) ||
+        sqlite3_exec(d, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS kv(k BLOB PRIMARY KEY, v BLOB NOT NULL) WITHOUT ROWID", nullptr, nullptr, &e) != SQLITE_OK) {
+        std::string m = sqlite3_errmsg(d);
+        sqlite3_free(e);
+        sqlite3_close(d);
+        rtError(c, "kv 저장소를 열 수 없습니다 (" + path + "): " + m);
+    }
+    auto* o = (NativeObj*)GC_MALLOC(sizeof(NativeObj));
+    o->ptr = d;
+    GC_register_finalizer_no_order(o, [](void* p, void*) { if (auto* d = (sqlite3*)((NativeObj*)p)->ptr) sqlite3_close_v2(d); }, nullptr, nullptr, nullptr);
+    a[0].p = o;
+}
+static bool kvGet(Ctx* c, sqlite3* d, const std::string& k, std::string& v) {
+    Stmt s(c, d, "SELECT v FROM kv WHERE k = ?");
+    if (!s.bind(1, k).row()) return false;
+    v = s.text(0);
+    return true;
+}
+static void kvSet(Ctx* c, sqlite3* d, const std::string& k, const std::string& v) { Stmt(c, d, "INSERT OR REPLACE INTO kv VALUES (?, ?)").bind(1, k).bind(2, v).row(); }
+NATIVE("kv::Store.set") { kvSet(c, db(c, a[0]), STR(1), jsonDump((JsonVal*)a[2].p, -1)); }
+NATIVE("kv::Store.get") { std::string v; a[0].p = kvGet(c, db(c, a[0]), STR(1), v) ? jsonParse(c, v) : a[2].p; }
+NATIVE("kv::Store.has") { std::string v; a[0].i = kvGet(c, db(c, a[0]), STR(1), v); }
+NATIVE("kv::Store.remove") { sqlite3* d = db(c, a[0]); Stmt(c, d, "DELETE FROM kv WHERE k = ?").bind(1, STR(1)).row(); a[0].i = sqlite3_changes(d) > 0; }
+static void incr(Ctx* c, Slot* a, int64_t by) {
+    sqlite3* d = db(c, a[0]);
+    std::string k = STR(1), v;
+    Stmt(c, d, "BEGIN IMMEDIATE").row();  // other processes may use the same file
+    struct End { sqlite3* d; const char* how = "ROLLBACK"; ~End() { sqlite3_exec(d, how, nullptr, nullptr, nullptr); } } end{d};
+    int64_t n = 0;
+    if (kvGet(c, d, k, v)) {
+        JsonVal* j = jsonParse(c, v);
+        if (j->t != JsonVal::Num || !j->isInt) rtError(c, "kv: \"" + k + "\"의 값이 정수가 아닙니다");
+        n = j->i;
+    }
+    n = (int64_t)((uint64_t)n + (uint64_t)by);
+    kvSet(c, d, k, std::to_string(n));
+    end.how = "COMMIT";
+    a[0].i = n;
+}
+NATIVE("kv::Store.incr") { incr(c, a, 1); }
+NATIVE("kv::Store.incr__2") { incr(c, a, a[2].i); }
+template <class F> static void kvScan(Ctx* c, Slot* a, F f) {
+    std::string p = STR(1);
+    Stmt s(c, db(c, a[0]), "SELECT k, v FROM kv WHERE k >= ? ORDER BY k");
+    s.bind(1, p);
+    while (s.row()) {
+        std::string k = s.text(0);
+        if (k.compare(0, p.size(), p)) break;
+        f(k, s);
+    }
+}
+NATIVE("kv::Store.keys") { std::vector<std::string> v; kvScan(c, a, [&](const std::string& k, Stmt&) { v.push_back(k); }); a[0] = strs(v); }
+NATIVE("kv::Store.items") {
+    Type* t = nullptr;
+    for (auto* x : c->prog->types) if (x->k == K::Map && x->key->k == K::String && x->elem->k == K::Json) t = x;
+    auto* m = (MapObj*)defaultVal(t).p;
+    kvScan(c, a, [&](const std::string& k, Stmt& s) { m->m[R(k)].p = jsonParse(c, s.text(1)); });
+    a[0].p = m;
+}
+NATIVE("kv::Store.size") { Stmt s(c, db(c, a[0]), "SELECT count(*) FROM kv"); s.row(); a[0].i = sqlite3_column_int64(s.s, 0); }
+NATIVE("kv::Store.clear") { Stmt(c, db(c, a[0]), "DELETE FROM kv").row(); }
+NATIVE("kv::Store.close") { auto* o = (NativeObj*)a[0].p; if (o->ptr) sqlite3_close_v2((sqlite3*)o->ptr); o->ptr = nullptr; }

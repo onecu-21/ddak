@@ -1,0 +1,11 @@
+66161
+16딸깍{name: "나", age: 20, tags: ["x"]}[1, 2]null
+710
+["user:1", "user:2"]["n", "new", "s", "user:1", "user:2", "uses", "v"]
+user:1=가 user:2=나 100
+kv: "s"의 값이 정수가 아닙니다
+다시
+21020
+0
+닫힌 데이터베이스입니다
+kv 저장소를 열 수 없습니다 (/없는/곳.db): unable to open database file

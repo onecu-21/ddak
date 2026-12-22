@@ -1,0 +1,26 @@
+import kv; import fs; import os; import json;
+struct User { string name; int age; vector<string> tags; };
+int main() {
+    string dir = "/tmp/ddak-kv-" + os::run("echo $PPID$RANDOM; date +%N").out.trim().replace("\n", "-"); fs::mkdir(dir); string path = dir + "/a.db";
+    {
+        kv::Store db(path);
+        db.set("n", 5); db.set("s", "딸깍"); db.set("user:2", User{"나", 20, {"x"}}); db.set("user:1", User{"가", 10, {}}); db.set("v", vector<int>{1, 2}); db.set("uses", 1.5);
+        cout << db.size() << db.incr("n") << db.incr("n", 10) << db.incr("new") << endl;
+        db.close();
+    }
+    auto db = new kv::Store(path);
+    int n = db->get("n"); string s = db->get("s"); User u = db->get("user:2"); vector<int> v = db->get("v");
+    cout << n << s << u << v << db->get("none") << endl;
+    int d = db->get("none", 7); cout << d << db->has("n") << db->has("none") << endl;
+    cout << db->keys("user:") << db->keys("") << endl;
+    for (auto [k, x] : db->items("user:")) cout << k << "=" << x["name"] << " ";
+    cout << db->remove("n") << db->remove("n") << db->has("n") << endl;
+    auto [bad, err] = db->incr("s"); cout << err << endl;
+    db->set("s", "다시"); cout << db->get("s") << endl;   // the failed incr left no open transaction
+    channel<int> ch; for (int i = 0; i < 20; i++) go [=] { ch <- db->incr("c"); }(); int t = 0; for (int i = 0; i < 20; i++) t += <-ch; cout << t << db->get("c") << endl;
+    db->clear(); cout << db->size() << endl; db->close();
+    auto [_, e2] = db->get("s"); cout << e2 << endl;
+    auto [_, e3] = new kv::Store("/없는/곳.db"); cout << e3 << endl;
+    for (auto f : fs::list(dir)) fs::remove(dir + "/" + f);
+    fs::remove(dir);
+}
