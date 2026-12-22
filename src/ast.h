@@ -72,6 +72,7 @@ struct Stmt {
     std::vector<StmtP> body;          // Block, Decls
     ExprP expr, expr2, step;          // condition, init values
     StmtP init, then, other;
+    StmtP cond;                       // variable declared in the condition: while (int k = next())
     TypeP type;
     std::string name;
     std::vector<std::string> names;   // structured binding

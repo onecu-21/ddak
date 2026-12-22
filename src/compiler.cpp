@@ -1006,6 +1006,13 @@ struct Compiler {
                     if (num(t) && num(u)) t = t->k == K::Double || u->k == K::Double ? tDouble : tInt;
                     else if (nullA) t = u;
                 }
+                if (t->k == K::Void && u->k == K::Void) {
+                    int k = emit(OP_JMP);
+                    patch(j);
+                    expr(e->a[2]);
+                    patch(k);
+                    return {tVoid, -1, true};
+                }
                 mov(r, own(convert(a, t, e->a[1]->pos)).r);
                 int k = emit(OP_JMP);
                 patch(j);
@@ -1509,7 +1516,7 @@ struct Compiler {
     static void names(const StmtP& s, std::set<std::string>& out, bool onlyRef) {
         if (!s) return;
         for (auto& x : s->body) names(x, out, onlyRef);
-        for (auto* x : {&s->init, &s->then, &s->other}) names(*x, out, onlyRef);
+        for (auto* x : {&s->init, &s->cond, &s->then, &s->other}) names(*x, out, onlyRef);
         for (auto* x : {&s->expr, &s->expr2, &s->step}) names(*x, out, onlyRef);
         for (auto& x : s->args) names(x, out, onlyRef);
         for (auto& c : s->cases) {
@@ -1804,6 +1811,17 @@ struct Compiler {
     }
     Val method(ExprP e, ExprP c, const std::vector<ExprP>& args) {
         ExprP o = c->a[0];
+        if (isStream(o, "cin")) {
+            const std::string& m = c->text;
+            at = e->pos;
+            if ((m == "fail" || m == "eof" || m == "good" || m == "clear") && args.empty()) return callNat("cin." + m, {}, m == "clear" ? tVoid : tBool);
+            if (m == "ignore" && args.size() < 3) {
+                int n = args.empty() ? constI(1, tInt, -1).r : shared(args[0], tInt).r;
+                int d = args.size() < 2 ? constI(-1, tInt, -1).r : convert(expr(args[1]), tInt, e->pos).r;
+                return callNat("cin.ignore", {n, d}, tVoid);
+            }
+            fail(c->pos, "cin에 '" + m + "'가 없습니다" + suggest(m, {"fail", "eof", "good", "clear", "ignore"}));
+        }
         Val b = expr(o);
         const std::string& n = c->text;
         if (b.t->k == K::Foreign) {
@@ -2051,8 +2069,9 @@ struct Compiler {
             }
             case St::Expr: expr(s->expr); F->top = top; break;
             case St::If: {
-                int j = emit(OP_JZ, cond(s->expr));
-                F->top = top;
+                pushScope();
+                if (s->init) stmt(s->init);
+                int j = emit(OP_JZ, condition(*s));
                 scoped(s->then);
                 if (s->other) {
                     int k = emit(OP_JMP);
@@ -2060,19 +2079,23 @@ struct Compiler {
                     scoped(s->other);
                     patch(k);
                 } else patch(j);
+                popScope();
+                F->top = top;
                 break;
             }
             case St::While: {
                 F->f->hasLoop = true;
                 int start = here();
-                int j = emit(OP_JZ, cond(s->expr));
-                F->top = top;
+                pushScope();
+                int j = emit(OP_JZ, condition(*s));
                 std::vector<int> br, co;
                 loopBody(s->then, br, co);
                 for (int c : co) F->f->code[c].imm = start;
                 emit(OP_JMP, 0, 0, 0, start);
                 patch(j);
                 for (int b : br) patch(b);
+                popScope();
+                F->top = top;
                 break;
             }
             case St::DoWhile: {
@@ -2091,9 +2114,9 @@ struct Compiler {
                 F->f->hasLoop = true;
                 pushScope();
                 if (s->init) stmt(s->init);
-                int in = F->top, start = here(), j = -1;
-                if (s->expr) j = emit(OP_JZ, cond(s->expr));
-                F->top = in;
+                int start = here(), j = -1;
+                pushScope();
+                if (s->expr) j = emit(OP_JZ, condition(*s));
                 std::vector<int> br, co;
                 loopBody(s->then, br, co);
                 for (int c : co) patch(c);
@@ -2101,6 +2124,7 @@ struct Compiler {
                 emit(OP_JMP, 0, 0, 0, start);
                 if (j >= 0) patch(j);
                 for (int b : br) patch(b);
+                popScope();
                 popScope();
                 F->top = top;
                 break;
@@ -2181,6 +2205,15 @@ struct Compiler {
         bindName(s.names.back(), tError, err, s.pos);
         return true;
     }
+    // Leaves the temporaries of the condition behind but keeps a variable declared in it.
+    int condition(const Stmt& s) {
+        if (s.cond) stmt(s.cond);
+        int top = F->top;
+        at = s.pos;
+        int r = cond(s.expr);
+        F->top = top;
+        return r;
+    }
     void scoped(const StmtP& s) { int t = F->top; pushScope(); stmt(s); popScope(); F->top = t; }
     void loopBody(const StmtP& s, std::vector<int>& br, std::vector<int>& co) {
         F->breaks.push_back(&br);
@@ -2247,7 +2280,12 @@ struct Compiler {
     void rangeFor(const Stmt& s) {
         F->f->hasLoop = true;
         pushScope();
-        Val c = expr(s.expr);
+        Type* list = nullptr;
+        if (s.expr->kind == Ex::Init && !s.expr->type) {  // for (int x : {1, 2, 3})
+            if (s.expr->a.empty() && s.type->name == "auto") fail(s.expr->pos, "빈 목록은 타입을 알 수 없습니다");
+            list = vec(s.type->name == "auto" ? typeOf(s.expr->a[0], nullptr) : resolve(s.type.get(), F->m));
+        }
+        Val c = expr(s.expr, list);
         at = s.pos;
         int o = alloc(), idx = alloc(), n = alloc(), k = alloc(), cont = alloc();
         mov(o, c.r);

@@ -8,6 +8,12 @@ struct Parser {
     size_t p = 0;
     bool prelude = false;  // built-in module declarations: bodyless functions are natives
 
+    std::vector<std::pair<size_t, Token>> split;  // '>>' tokens turned into '>', to undo a failed lookahead
+    void rewind(size_t to, size_t mark) {
+        p = to;
+        for (; split.size() > mark; split.pop_back()) t[split.back().first] = split.back().second;
+    }
+
     const Token& cur() const { return t[p]; }
     const Token& peek(int n = 1) const { return t[std::min(p + n, t.size() - 1)]; }
     Token next() { Token x = t[p]; if (p + 1 < t.size()) p++; return x; }
@@ -34,7 +40,7 @@ struct Parser {
     }
     void expectClose() {  // generic '>' which may be part of '>>'
         if (cur().is(">")) { next(); return; }
-        if (cur().is(">>")) { t[p].text = ">"; t[p].pos.col++; return; }
+        if (cur().is(">>")) { split.push_back({p, t[p]}); t[p].text = ">"; t[p].pos.col++; return; }
         fail(cur().pos, "'>'가 필요합니다");
     }
 
@@ -85,7 +91,14 @@ struct Parser {
         if (o == "*" || o == "/" || o == "%") return 10;
         return 0;
     }
-    ExprP expr() { return assign(); }
+    ExprP expr() {
+        ExprP e = assign();
+        while (cur().is(",")) {
+            Pos pos = next().pos;
+            e = bin(",", e, assign(), pos);
+        }
+        return e;
+    }
     ExprP assign() {
         ExprP l = ternary();
         static const std::set<std::string> ops = {"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="};
@@ -103,9 +116,9 @@ struct Parser {
         if (cur().is("?")) {
             Pos pos = next().pos;
             auto e = mk(Ex::Ternary, pos);
-            ExprP a = ternary();
+            ExprP a = expr();
             expect(":");
-            e->a = {c, a, ternary()};
+            e->a = {c, a, assign()};
             return e;
         }
         return c;
@@ -295,8 +308,7 @@ struct Parser {
         static const std::set<std::string> kw = {"if", "else", "while", "for", "return", "break", "continue", "new",
             "true", "false", "nullptr", "go", "select", "do", "delete"};
         if (kw.count(cur().text)) return false;
-        size_t save = p;
-        auto saved = t;
+        size_t save = p, mark = split.size();
         bool ok = false;
         try {
             type();
@@ -305,8 +317,7 @@ struct Parser {
                 ok = n.is("=") || n.is(";") || n.is("(") || n.is(",") || n.is("{") || n.is(":") || n.is("[");
             }
         } catch (CompileError&) {}
-        p = save;
-        t = saved;
+        rewind(save, mark);
         return ok;
     }
     // one or more declarators sharing a base type
@@ -320,7 +331,7 @@ struct Parser {
             do b->names.push_back(ident("변수")); while (accept(","));
             expect("]");
             expect("=");
-            b->expr = expr();
+            b->expr = assign();
             return b;
         }
         TypeP ty = first;
@@ -355,6 +366,19 @@ struct Parser {
         s->expr = e;
         return s;
     }
+    // A condition is an expression or a declaration with an initial value. `if` may start with `init;`.
+    void condition(Stmt& s, bool initOk, const char* close = ")") {
+        StmtP c = cur().is(";") ? mks(St::Block, cur().pos) : simple();
+        if (initOk && accept(";")) { s.init = c; c = simple(); }
+        expect(close);
+        if (c->kind == St::Expr) { s.expr = c->expr; return; }
+        if (c->kind == St::Binding) fail(c->pos, "뒤에 조건이 필요합니다. 예: if (auto [값, err] = f(); err)");
+        if (c->kind != St::Var) fail(c->pos, "조건에는 변수를 하나만 선언할 수 있습니다");
+        if (!c->expr) fail(c->pos, "조건에 선언한 변수에는 초기값이 필요합니다");
+        s.cond = c;
+        s.expr = mk(Ex::Name, c->pos);
+        s.expr->text = c->name;
+    }
     StmtP statement() {
         Token c = cur();
         if (c.is("{")) return block();
@@ -363,8 +387,7 @@ struct Parser {
             next();
             auto s = mks(St::If, c.pos);
             expect("(");
-            s->expr = expr();
-            expect(")");
+            condition(*s, true);
             s->then = statement();
             if (accept("else")) s->other = statement();
             return s;
@@ -373,8 +396,7 @@ struct Parser {
             next();
             auto s = mks(St::While, c.pos);
             expect("(");
-            s->expr = expr();
-            expect(")");
+            condition(*s, false);
             s->then = statement();
             return s;
         }
@@ -437,8 +459,24 @@ struct Parser {
     StmtP forStmt() {
         Pos pos = next().pos;
         expect("(");
-        // range for
-        size_t save = p;
+        if (auto r = rangeFor(pos)) return r;
+        auto s = mks(St::For, pos);
+        if (!cur().is(";")) s->init = simple();
+        expect(";");
+        if (s->init) if (auto r = rangeFor(pos)) {  // for (init; auto x : v)
+            auto b = mks(St::Block, pos);
+            b->body = {s->init, r};
+            return b;
+        }
+        if (cur().is(";")) next();
+        else condition(*s, false, ";");
+        if (!cur().is(")")) s->step = expr();
+        expect(")");
+        s->then = statement();
+        return s;
+    }
+    StmtP rangeFor(Pos pos) {  // null when it is not a range for
+        size_t save = p, mark = split.size();
         if (looksLikeDecl() || (cur().is("auto"))) {
             auto ty = type();
             std::vector<std::string> names;
@@ -454,28 +492,14 @@ struct Parser {
                 s->type = ty;
                 if (binding) s->names = names;
                 else s->name = names[0];
-                s->expr = expr();
+                s->expr = cur().is("{") ? initList() : expr();
                 expect(")");
                 s->then = statement();
                 return s;
             }
-            p = save;
+            rewind(save, mark);
         }
-        auto s = mks(St::For, pos);
-        if (!cur().is(";")) s->init = simple();
-        expect(";");
-        if (!cur().is(";")) s->expr = expr();
-        expect(";");
-        if (!cur().is(")")) s->step = expr();
-        while (accept(",")) {
-            auto c = mk(Ex::Binary, s->step->pos);
-            c->text = ",";
-            c->a = {s->step, expr()};
-            s->step = c;
-        }
-        expect(")");
-        s->then = statement();
-        return s;
+        return nullptr;
     }
     StmtP selectStmt() {
         auto s = mks(St::Select, next().pos);
@@ -518,8 +542,7 @@ struct Parser {
         return s;
     }
     bool looksLikeCaseDecl() {
-        size_t save = p;
-        auto saved = t;
+        size_t save = p, mark = split.size();
         bool ok = false;
         try {
             if (cur().kind == Tk::Ident) {
@@ -527,8 +550,7 @@ struct Parser {
                 ok = cur().kind == Tk::Ident && peek().is("=");
             }
         } catch (CompileError&) {}
-        p = save;
-        t = saved;
+        rewind(save, mark);
         return ok;
     }
 

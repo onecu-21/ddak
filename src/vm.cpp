@@ -36,14 +36,14 @@ static void out(int64_t stream, const std::string& s) {
 // ---------- input ----------
 static char inBuf[1 << 16];
 static size_t inPos = 0, inLen = 0;
-static bool cinOk = true;
+static bool cinOk = true, cinEof = false;
 static int inPeek() {
     if (inPos == inLen) {
         rtFlush();
         if (currentG()) waitFd(0, false);
         ssize_t k;
         while ((k = read(0, inBuf, sizeof inBuf)) < 0 && errno == EINTR) {}
-        if (k <= 0) return -1;
+        if (k <= 0) { cinEof = true; return -1; }
         inPos = 0;
         inLen = k;
     }
@@ -84,11 +84,11 @@ static bool readValue(Type* t, Slot* dst) {
     std::string s;
     switch (t->k) {
         case K::Int:
-            if (!readNumber(s, false)) return false;
+            if (!readNumber(s, false)) { if (!s.empty() || inPeek() >= 0) dst->i = 0; return false; }  // C++ stores 0 on bad input
             errno = 0;
-            { int64_t v = strtoll(s.c_str(), nullptr, 10); if (errno == ERANGE) return false; dst->i = v; }
-            return true;
-        case K::Double: if (!readNumber(s, true)) return false; dst->d = strtod(s.c_str(), nullptr); return true;
+            dst->i = strtoll(s.c_str(), nullptr, 10);
+            return errno != ERANGE;
+        case K::Double: if (!readNumber(s, true)) { if (!s.empty() || inPeek() >= 0) dst->d = 0; return false; } dst->d = strtod(s.c_str(), nullptr); return true;
         case K::Bool: if (!readNumber(s, false)) return false; dst->i = strtoll(s.c_str(), nullptr, 10) != 0; return true;
         case K::Char: {
             int c;
@@ -106,6 +106,15 @@ static bool readValue(Type* t, Slot* dst) {
         }
         default: return false;
     }
+}
+NATIVE("cin.fail") { a[0].i = !cinOk; }
+NATIVE("cin.eof") { a[0].i = cinEof; }
+NATIVE("cin.good") { a[0].i = cinOk && !cinEof; }
+NATIVE("cin.clear") { cinOk = true; cinEof = false; }
+NATIVE("cin.ignore") {
+    if (!cinOk) return;
+    int64_t n = a[0].i, d = a[1].i;
+    for (int ch; n > 0 && (ch = inPeek()) >= 0; n--) { inPos++; if (ch == d) break; }
 }
 NATIVE("getline") {
     std::string s;

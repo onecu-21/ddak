@@ -83,6 +83,14 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 - [제안] goroutine은 각자 스택을 갖는 코루틴으로 구현 (네이티브 코드도 중간에 전환 가능하게). 스택은 Boehm GC에 등록
 - [제안] 시간 되감기를 넣는다면 VM 모드에서만
 
+## 조건과 반복 [확정: C++과 같음]
+
+- 숫자, 포인터, `cin`, `error`는 조건에 바로 사용. `string`, `vector`는 에러 (`empty()` 사용)
+- 조건 안 선언: `if (int x = f())`, `while (auto p = next())`, `if (auto [v, err] = f(); err)`
+- `for (int i = 0, j = n; i < j; i++, j--)`, `for (int x : {1, 2, 3})`, `for (int k = 2; auto x : v)`
+- 쉼표 연산자 `while (cin >> n, n)`, `and` `or` `not`, `cin.fail()` `eof()` `good()` `clear()` `ignore()`
+- C++과 다른 점: 조건에서 선언한 이름을 본문에서 다시 선언해도 에러가 아님
+
 ## 에러 처리 [확정: `auto [값, err]`]
 
 - `try`/`catch`/`throw` 없음. 에러는 `error` 타입의 값. 없으면 `nullptr`

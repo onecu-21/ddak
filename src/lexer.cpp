@@ -1,6 +1,7 @@
 #include "lexer.h"
 #include <cctype>
 #include <cstring>
+#include <map>
 
 std::vector<Token> lex(const std::string& s, int fileId) {
     std::vector<Token> out;
@@ -69,6 +70,10 @@ std::vector<Token> lex(const std::string& s, int fileId) {
             t.kind = Tk::Ident;
             t.text = s.substr(i, j - i);
             i = j;
+            static const std::map<std::string, const char*> alt = {{"and", "&&"}, {"or", "||"}, {"not", "!"}, {"not_eq", "!="}, {"xor", "^"},
+                {"bitand", "&"}, {"bitor", "|"}, {"compl", "~"}, {"and_eq", "&="}, {"or_eq", "|="}, {"xor_eq", "^="}};
+            auto it = alt.find(t.text);
+            if (it != alt.end()) { t.kind = Tk::Punct; t.text = it->second; }
         } else if (c == '"' || c == '\'') {
             size_t j = i + 1;
             std::string v;

@@ -1,0 +1,46 @@
+// Conditions and loops; expected output comes from g++ running the same code.
+struct P { int v; }; P* none() { return nullptr; } pair<int,int> pr() { return {1, 2}; }
+void t_andor() { int c = 0; auto f = [&](int v) { c++; return v; }; if (f(0) && f(1)) {} if (f(1) || f(0)) {} cout << c; if (1 and not 0) cout << 1; if (0 or 1) cout << 2; cout << endl; }
+void t_assigncond() { int x, n = 0; if (x = 5) cout << x; while ((x = n++) < 3) cout << x; if ((x = 0)) cout << "z"; cout << endl; }
+void t_bitp() { int m = 6; if (m & 1 == 0) cout << 1; else cout << 2; if ((m & 1) == 0) cout << 3; if (m & 2) cout << 4; for (int i = 0; 1 << i <= m; i++) cout << i; cout << endl; }
+void t_chr() { char c = 'a'; if (c) cout << 1; c = 0; if (!c) cout << 2; if ('0') cout << 3; string s = "ab"; for (int i = 0; s[i] != 'b'; i++) cout << i; cout << endl; }
+void t_cmpchain() { int a = 1; if (0 < a < 1) cout << "y"; else cout << "n"; if (3 > 2 > 1) cout << "y"; else cout << "n"; if (!a == 0) cout << "k"; if (true == 1) cout << "b"; cout << endl; }
+void t_comma2() { int a = 1, b; b = (a++, a + 1); a = 5, b++; cout << a << b; for (int i = 0; i < 2; cout << "s", i++) cout << i; cout << endl; }
+void t_constdecl() { if (const int x = 4; x) cout << x; for (const auto& y : vector<int>{1,2}) cout << y; if (const auto z = 5) cout << z; cout << endl; }
+void t_dangling() { for (int a = 0; a < 2; a++) for (int b = 0; b < 2; b++) { if (a) if (b) cout << "x"; else cout << "y"; } cout << endl; }
+void t_dbl() { double d = 0.5; if (d) cout << 1; if (0.0) cout << 2; while (d) { d = 0; cout << 3; } double z = -0.0; if (z) cout << 4; if (!z) cout << 5; cout << (d ? 1 : 2) << (0.1 && 0.2) << (0.0 || 0.1); cout << endl; }
+void t_dowhile() { int i = 0; do { i++; if (i == 2) continue; if (i == 4) break; cout << i; } while (i < 9); cout << i; cout << endl; }
+void t_elseif() { for (int i = 0; i < 4; i++) { if (int a = i == 1) cout << "A" << a; else if (int b = i == 2; b) cout << "B" << a; else cout << "C" << a << b; } cout << endl; }
+void t_emptyb() { int i = 0; while (i++ < 3); cout << i; for (i = 0; i < 4; i++); cout << i; if (i); else cout << "x"; cout << endl; }
+void t_forcomma() { int i, j; for (i = 0, j = 5; i < j; i++, j--) cout << i << j; cout << i; cout << endl; }
+void t_forconddecl() { int n = 3; for (int i = 0; int k = n - i; i++) cout << k; cout << endl; }
+void t_forcont() { for (int i = 0; i < 5; i++) { if (i % 2) continue; cout << i; } cout << endl; }
+void t_fordecl2() { for (int i = 0, j = 5; i < j; i++, j--) cout << i << j; cout << endl; }
+void t_forempty() { int i = 0; for (;;) { if (++i > 3) break; cout << i; } for (; i < 7;) i++; cout << i; cout << endl; }
+void t_forrangeinit() { for (int k = 2; int x : vector<int>{1,2,3}) cout << x * k; cout << endl; }
+void t_forrangelist() { for (int x : {4, 5, 6}) cout << x; for (auto s : {"a", "b"}) cout << s; cout << endl; }
+void t_ifassignbind() { int n = 0; for (int i = 0; i < 6; i++) if (auto [a, b] = pr(); (a + i) % b) n += i; else if (i > 2 or not i) n += 100; cout << n; cout << endl; }
+void t_ifbind() { if (auto [a, b] = pr(); a < b) cout << a << b; else cout << "no"; cout << endl; }
+void t_ifdecl() { if (int x = 5) cout << x; if (int x = 0) cout << 1; else cout << x << "e"; cout << endl; }
+void t_ifdeclptr() { if (P* p = new P{3}) cout << p->v; if (auto q = none()) cout << 1; else cout << "n"; cout << endl; }
+void t_ifinit() { if (int x = 5; x > 3) cout << x; else cout << -x; if (int y = 0; y) cout << 1; else cout << y; cout << endl; }
+void t_ifstmt() { int x; if (x = 3; x) cout << x; if (; x) cout << 2; cout << endl; }
+void t_lamcap() { int s = 0, n = 3; while (int k = n--) { auto f = [&] { return k; }; s += f(); } cout << s; cout << endl; }
+void t_lamcap2() { if (int k = 4; k) { auto f = [&] { k++; }; f(); cout << k; } int n = 2; while (int k = n--) { auto f = [&] { k += 10; }; f(); cout << k; } cout << endl; }
+void t_neg() { if (-1) cout << 1; int n = 3; while (n--) cout << n; while (++n < 2) cout << n; do cout << n; while (n-- > 0); cout << endl; }
+void t_nested() { for (int i = 3; int a = i--;) for (int j = 0; int b = a - j; j++) { if (b == 2) continue; if (a == 1) break; cout << a << b << " "; } cout << endl; }
+void t_notword() { bool a = true, b = false; while (a and not b) { b = true; cout << (a xor b) << (5 bitand 4); } cout << endl; }
+void t_ptrc() { P* a = new P{1}; P* b = nullptr; if (a && !b) cout << 1; if (a != nullptr) cout << 2; if (b == nullptr) cout << 3; while (a) { cout << a->v; a = b; } cout << endl; }
+void t_shiftcond() { int m = 8; while (m >>= 1) cout << m; int c = 3; for (; c --> 0;) cout << c; if (vector<vector<int>> v(2); v.size() > 1) cout << v.size(); cout << endl; }
+void t_szcmp() { vector<int> v; for (int i = 0; i < (int)v.size(); i++) cout << i; if (v.empty()) cout << "E"; if (!v.size()) cout << "Z"; for (int i = 0; i < v.size(); ++i) cout << i; cout << endl; }
+void t_tern() { int x = 3; cout << (x ? "t" : "f") << (x > 5 ? 1 : x > 2 ? 2 : 3); x > 2 ? x = 9 : x = 1; cout << x; cout << endl; }
+void t_voidtern() { auto f = [&](int v) { cout << v; }; int x = 1; x ? f(1) : f(2); !x ? f(1) : f(2); cout << endl; }
+void t_whiledecl() { int n = 3; while (int k = n--) cout << k; cout << n; cout << endl; }
+void t_whiledeclcont() { int n = 5; while (int k = n--) { if (k == 3) continue; if (k == 1) break; cout << k; } cout << n; cout << endl; }
+void t_err() {
+    if (auto [n, err] = stoi("12"); err) cout << "bad"; else cout << n;
+    if (auto [n, err] = stoi("x"); !err) cout << n; else cout << "bad" << n;
+    int k = 0; while (error e = k++ < 2 ? error("e" + to_string(k)) : nullptr) cout << e;
+    cout << endl;
+}
+int main() { t_andor(); t_assigncond(); t_bitp(); t_chr(); t_cmpchain(); t_comma2(); t_constdecl(); t_dangling(); t_dbl(); t_dowhile(); t_elseif(); t_emptyb(); t_forcomma(); t_forconddecl(); t_forcont(); t_fordecl2(); t_forempty(); t_forrangeinit(); t_forrangelist(); t_ifassignbind(); t_ifbind(); t_ifdecl(); t_ifdeclptr(); t_ifinit(); t_ifstmt(); t_lamcap(); t_lamcap2(); t_neg(); t_nested(); t_notword(); t_ptrc(); t_shiftcond(); t_szcmp(); t_tern(); t_voidtern(); t_whiledecl(); t_whiledeclcont(); t_err(); }
