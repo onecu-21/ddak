@@ -14,5 +14,7 @@ for f in math number numberdec go cpp stl bigint pick; do
   done
   n=$((n + 1))
 done
-"$D" build "$src/tests/lang/math.ddak" -o "$t/math" && "$t/math" >"$t/out" && same "$t/out" "$src/tests/lang/math.out"
+"$D" build "$src/tests/lang/math.ddak" -o "$t/math"
+"$t/math" >"$t/out"
+same "$t/out" "$src/tests/lang/math.out"
 echo "$n개 통과, 네이티브 빌드도 통과"; rm -rf "$t"
