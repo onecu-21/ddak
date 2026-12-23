@@ -1,0 +1,17 @@
+import read, cwd as here@os;
+import parse, dump, Value@json;
+import cbrt, sqrt, pi@math;
+import make, Kind, Box as Rect@shapes;
+import *@"mod/geometry";
+import shapes;
+Value id(Value v) { return v; }
+int main() {
+    auto [t, err] = read("/없는/파일");
+    if (err) cout << "err " << !here().empty() << endl;
+    Rect r = make(3, 4);
+    vector<Rect> v = {r};
+    cout << v << (shapes.kind(r) == Kind::Big) << " " << dump(id(parse("[1, 2]"))) << endl;
+    cout << cbrt(27) << sqrt(16) << " " << pi:.3 << endl;
+    int make = 5;
+    cout << make << endl;
+}

@@ -22,6 +22,8 @@ if (err) cout << err << endl;
 
 자료구조, 생성자, 연산자 오버로딩, `switch`, 숫자 타입은 C++과 같다. 크기 제한이 없는 정수 `bigint`와, 정수와 실수를 오가는 `number`도 있다. 수학 함수는 `import math;`. 예제는 [examples/dijkstra.ddak](examples/dijkstra.ddak).
 
+모듈에서 필요한 것만 가져올 수도 있다. `import read@os;`를 하면 `os.read(...)` 대신 `read(...)`로 쓴다.
+
 내 파일도 모듈이 된다. `ddak add calc.ddak`(또는 폴더, GitHub의 `주인/저장소`)을 하고 나면 어디서든 `import calc;`로 쓴다.
 
 ## GUI

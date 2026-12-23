@@ -127,6 +127,7 @@ struct Import {
     std::string path;     // module name or file path
     std::string alias;
     std::string link;
+    std::vector<std::pair<std::string, std::string>> names;  // import name as other@module: name, other. "*": all
     bool quoted = false;
     bool angled = false;
 };

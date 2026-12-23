@@ -3,6 +3,7 @@
 - **`gui`가 우리 문법이 됐습니다.** `gui.window("제목") { gui.button("확인") { ... } }`. 변수를 바꾸면 화면이 저절로 바뀝니다. 예전 Qt 방식은 `import qt;`
 - **Windows에서도 `gui`와 `qt`가 됩니다.** Qt는 설치 파일에 들어 있습니다.
 - **모듈을 점으로 씁니다:** `os.read(...)`, `http.get(...)`. `::`도 그대로 됩니다.
+- **일부만 가져오기:** `import read@os;` 뒤에 `read(...)`. Python의 `from os import read`와 같습니다.
 - **내 모듈:** `ddak add 파일`, `ddak add 주인/저장소` 뒤에 `import 이름;`
 - **`number` 계산:** `number(0.1) + 0.2 == 0.3`이 참이 됩니다.
 - **Zed 확장:** 저장소의 `editors/zed`

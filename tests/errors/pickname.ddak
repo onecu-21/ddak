@@ -1,0 +1,2 @@
+// 'os'에 'reed'가 없습니다. 혹시 'read'?
+import reed@os; int main() { }

@@ -63,6 +63,7 @@ struct Module {
     std::map<std::string, Sym> syms;
     std::vector<Module*> open;                 // import "x";
     std::map<std::string, Module*> named;      // import x; / import "x" as y;
+    std::map<std::string, std::string> picked; // import name@x;  name -> "@x::name"
     bool foreign = false;
 };
 
@@ -241,7 +242,7 @@ struct Compiler {
         return s;
     }
     Type* resolve(TypeNode* n, Module* m) {
-        std::string s = n->name;
+        std::string s = full(n->name, m);
         static const std::set<std::string> own = {"std::string", "std::vector", "std::map", "std::pair"};
         if (own.count(s) || (!m->foreign && s.rfind("std::", 0) == 0)) s = s.substr(5);
         auto need = [&](size_t k) {
@@ -372,7 +373,12 @@ struct Compiler {
     }
 
     // ---------- symbols ----------
-    Sym* lookup(const std::string& name, Module* m, Pos pos) {
+    static const std::string& full(const std::string& name, Module* m) {
+        auto it = m->picked.find(name);
+        return it == m->picked.end() ? name : it->second;
+    }
+    Sym* lookup(const std::string& written, Module* m, Pos pos) {
+        const std::string& name = full(written, m);
         size_t c = name.rfind("::");
         if (c != std::string::npos) {
             std::string ns = name.substr(0, c), id = name.substr(c + 2);
@@ -395,7 +401,7 @@ struct Compiler {
                 if (it->second->builtin && it->second->name == "json" && id == "Value") return nullptr;
                 std::vector<std::string> names;
                 for (auto& [k, v] : it->second->syms) names.push_back(k);
-                fail(pos, "'" + ns + "'에 '" + id + "'가 없습니다" + suggest(id, names));
+                fail(pos, "'" + ns.substr(ns[0] == '@') + "'에 '" + id + "'가 없습니다" + suggest(id, names));
             }
             if (s->second.priv) fail(pos, "'" + id + "'는 private입니다");
             return &s->second;
@@ -467,7 +473,7 @@ struct Compiler {
                 std::string file = findModule(name, fs::path(m->path).parent_path().string());
                 if (file.empty()) fail(im.pos, "'" + name + "'라는 모듈이 없습니다. 내 파일이라면 import \"" + name + "\"; 로 쓰고, 모듈로 쓰려면 ddak add로 추가하세요");
                 Module* o = loadModule(file, name, im.pos);
-                m->named[im.alias.empty() ? name : im.alias] = o;
+                bind(m, im, name, o);
                 return;
             }
             auto*& b = modules["<" + name + ">"];
@@ -478,16 +484,31 @@ struct Compiler {
                 P->modules.push_back(name);
                 load(b, pre, "<" + name + ">", true);
             }
-            m->named[im.alias.empty() ? im.path : im.alias] = b;
+            bind(m, im, name, b);
             return;
         }
         fs::path p = fs::path(m->path).parent_path() / im.path;
         if (p.extension() != ".ddak") p += ".ddak";
         Module* o = loadModule(p.string(), fs::path(im.path).filename().replace_extension().string(), im.pos);
-        if (im.alias.empty()) { if (o != m && std::find(m->open.begin(), m->open.end(), o) == m->open.end()) m->open.push_back(o); }
+        if (!im.names.empty()) bind(m, im, o->name, o);
+        else if (im.alias.empty()) { if (o != m && std::find(m->open.begin(), m->open.end(), o) == m->open.end()) m->open.push_back(o); }
         else m->named[im.alias] = o;
     }
 
+    void bind(Module* m, const Import& im, const std::string& name, Module* o) {
+        if (im.names.empty()) { m->named[im.alias.empty() ? name : im.alias] = o; return; }
+        m->named["@" + name] = o;
+        for (auto& [n, as] : im.names) {
+            if (n == "*") {
+                if (o != m && std::find(m->open.begin(), m->open.end(), o) == m->open.end()) m->open.push_back(o);
+                if (o->builtin && name == "json") m->picked["Value"] = "@json::Value";
+                continue;
+            }
+            std::string to = "@" + name + "::" + n;
+            if (auto it = m->picked.find(as); it != m->picked.end() && it->second != to) fail(im.pos, "'" + as + "'을(를) 두 번 가져왔습니다. 하나는 이름을 바꾸세요: import " + n + " as 이름@" + name + ";");
+            m->picked[as] = to;
+        }
+    }
     void define(Module* m, const std::string& n, Sym s, Pos pos) {
         auto it = m->syms.find(n);
         if (it != m->syms.end()) {
@@ -676,6 +697,12 @@ struct Compiler {
                 if (st->type->name != "auto") g->t = value(st->type.get(), m);
                 define(m, st->name, {nullptr, nullptr, g, priv}, st->pos);
             }
+        }
+        for (auto* m : order) for (auto& im : m->unit.imports) for (auto& [n, as] : im.names) {
+            if (n == "*") continue;
+            const std::string& to = m->picked[as];
+            if (m->syms.count(as)) fail(im.pos, "'" + as + "'이(가) 이 파일에도 있습니다. 이름을 바꿔 가져오세요: import " + n + " as 이름@" + im.path + ";");
+            if (im.path != "math" || !sharedMath(n)) lookup(to, m, im.pos);
         }
         for (auto* t : P->types) if (t->lessFn == -2) t->lessFn = -1;
         declared = true;
@@ -2542,11 +2569,14 @@ struct Compiler {
         return {f.t->elem, base, true};
     }
     // math::sqrt and the like are the functions that also work without the import.
-    bool mathShared(const std::string& n) {
+    static bool sharedMath(const std::string& n) {  // names of math that are there without it
         static const std::set<std::string> ids = {"sqrt", "floor", "ceil", "round", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "log2", "log10", "fabs",
                                                   "pow", "atan2", "hypot", "fmod", "abs", "min", "max", "clamp", "gcd", "lcm"};
+        return ids.count(n);
+    }
+    bool mathShared(const std::string& n) {
         size_t c = n.rfind("::");
-        if (c == std::string::npos || !ids.count(n.substr(c + 2))) return false;
+        if (c == std::string::npos || !sharedMath(n.substr(c + 2))) return false;
         auto it = F->m->named.find(n.substr(0, c));
         return it != F->m->named.end() && it->second->builtin && it->second->name == "math";
     }
@@ -2555,7 +2585,7 @@ struct Compiler {
         std::vector<ExprP> args(e->a.begin() + 1, e->a.end());
         if (c->kind == Ex::Member) return method(e, c, args);
         if (c->kind == Ex::Name && !findLocal(c->text)) {
-            const std::string& n = c->text;
+            const std::string n = full(c->text, F->m);
             if (F->self) {
                 if (FuncSym* f = findMethod(F->self->t, n)) return callSym(f, args, e->pos, selfReg(), true);
                 if (!fieldOfSelf(n).empty()) return callValue(expr(c), args, e->pos);

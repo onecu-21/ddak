@@ -44,7 +44,7 @@
 
 [
   "+" "-" "*" "/" "%" "=" "==" "!=" "<" ">" "<=" ">=" "&&" "||" "!" "&" "|" "^" "~" "<<" ">>" "++" "--"
-  "+=" "-=" "*=" "/=" "%=" "&=" "|=" "^=" "<<=" ">>=" "<-" "->" "?"
+  "+=" "-=" "*=" "/=" "%=" "&=" "|=" "^=" "<<=" ">>=" "<-" "->" "?" "@"
 ] @operator
 
 (type_arguments ["<" ">"] @punctuation.bracket)
@@ -62,3 +62,5 @@
 (escape_sequence) @string.escape
 (comment) @comment
 (shebang) @comment
+(import_name name: (identifier) @function)
+(import_name alias: (identifier) @function)

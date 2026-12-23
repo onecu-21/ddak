@@ -91,6 +91,8 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 - [제안] `import "utils/math";` (import를 쓴 파일 기준 경로, 확장자 생략)
 - [제안] `import "geometry" as geo;` → `geo.Point`
 - [확정] 모듈 안의 것은 점으로: `os.read(...)`, `json.Value`. `::`도 됨. 같은 이름의 변수를 선언하면 그 뒤로는 변수
+- [확정] 일부만 가져오기: `import read, write as w@os;` 뒤에는 `read(...)`, `w(...)`. Python의 `from os import read`와 같음
+  - [제안] `import *@math;`는 전부. 내 파일도 됨: `import area@"geometry";`. `gui`는 안 됨
 - [확정] 내가 만든 모듈도 `import 이름;`. `ddak add 파일|폴더|주인/저장소`로 추가하고 `ddak list`, `ddak remove 이름`
   - [제안] 찾는 순서: 내장 모듈, 이 파일의 폴더부터 위로 올라가며 `modules/`, `~/.ddak/modules/`
   - [제안] 모듈은 `이름.ddak`이거나, `이름.ddak`이나 `main.ddak`이 든 폴더. 에러가 있으면 추가하지 않음

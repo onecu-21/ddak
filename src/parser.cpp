@@ -100,10 +100,15 @@ struct Parser {
     std::set<std::string> mods, locals, fields, globals;
     std::string guiName;
     bool inFunc = false;
+    bool picks(size_t i) const {  // import a, b@module;
+        while (i < t.size() && !t[i].is(";") && !t[i].is("@")) i++;
+        return i < t.size() && t[i].is("@");
+    }
     void scanImports() {
         for (size_t i = 0; i + 2 < t.size(); i++) {
             if (!t[i].is("import")) continue;
             bool as = t[i + 2].is("as") && i + 3 < t.size();
+            if (picks(i)) continue;
             if (t[i + 1].kind == Tk::Ident) {
                 std::string n = as ? t[i + 3].text : t[i + 1].text;
                 mods.insert(n);
@@ -932,7 +937,17 @@ struct Parser {
     }
     void import(Unit& u) {
         Import im;
+        bool pick = picks(p);
         im.pos = next().pos;
+        if (pick) {
+            do {
+                if (accept("*")) { im.names.push_back({"*", ""}); continue; }
+                std::string n = ident("가져올");
+                im.names.push_back({n, accept("as") ? ident("별칭") : n});
+            } while (accept(","));
+            expect("@");
+            if (cur().is("gui")) fail(cur().pos, "gui는 import gui; 로 쓰세요. 예: gui.button(\"확인\") { ... }");
+        }
         if (cur().kind == Tk::Str) { im.quoted = true; im.path = next().text; }
         else if (accept("<")) {
             im.angled = true;
@@ -942,6 +957,10 @@ struct Parser {
             }
             next();
         } else im.path = ident("모듈");
+        if (pick) {
+            if (im.angled) fail(im.pos, "C/C++ 헤더는 import <...>; 로 전체를 가져옵니다");
+            if (cur().is("as")) fail(cur().pos, "별칭은 @ 앞에 씁니다. 예: import read as r@os;");
+        }
         if (accept("as")) im.alias = ident("별칭");
         if (accept("link")) {
             if (cur().kind != Tk::Str) fail(cur().pos, "link 뒤에는 \"라이브러리 이름\"이 와야 합니다");
