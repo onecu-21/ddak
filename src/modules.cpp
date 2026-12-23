@@ -162,7 +162,7 @@ Response request(string method, string url, string body, map<string, string> hea
 void serve(int port, func<string, Request> handler);
 void serve__2(int port, func<Response, Request> handler);
 )"},
-{"gui", R"(
+{"qt", R"(
 void message(string text);
 void timer(int ms, func<void> f);
 native Widget { bool enabled; bool visible; string tooltip; int width; int height; };
@@ -232,10 +232,10 @@ const char* modulePrelude(const std::string& n) {
 }
 
 void loadPlugin(const std::string& m) {
-    if (m != "gui" && m != "webview") return;
+    if (m != "qt" && m != "webview") return;
 #ifdef _WIN32
     if (m == "webview") { fprintf(stderr, "Windows에서는 webview 모듈이 아직 안 됩니다\n"); _exit(1); }
-    if (findNative("gui::message")) return;  // linked in by `ddak build`
+    if (findNative("qt::message")) return;  // linked in by `ddak build`
     std::string f = "libddak_" + m + ".dll", err;
 #else
     std::string f = "libddak_" + m + ".so", err;

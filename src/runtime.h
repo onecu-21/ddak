@@ -153,7 +153,7 @@ struct Program {
     std::vector<std::string> strs;
     std::vector<Function*> funcs;
     std::vector<std::string> natives;
-    std::vector<std::string> modules;    // builtin modules used (gui, webview are plugins)
+    std::vector<std::string> modules;    // builtin modules used (qt, webview are plugins)
     std::vector<std::string> files, sources;
     std::vector<std::string> links;
     std::string ffiSource;               // generated C++ wrappers

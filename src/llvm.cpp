@@ -416,8 +416,8 @@ int buildNative(Compiled& c, const std::string& outArg) {
     cmd.insert(cmd.end(), {"-Wl,--whole-archive", (lib / "libddakrt.a").string(), "-Wl,--no-whole-archive"});
 #endif
 #ifdef _WIN32
-    if (auto& m = c.prog->modules; std::find(m.begin(), m.end(), "gui") != m.end()) {
-        cmd.insert(cmd.end(), {"-mwindows", "-Wl,--whole-archive", (lib / "libddakgui.a").string(), "-Wl,--no-whole-archive"});
+    if (auto& m = c.prog->modules; std::find(m.begin(), m.end(), "qt") != m.end()) {
+        cmd.insert(cmd.end(), {"-mwindows", "-Wl,--whole-archive", (lib / "libddakqt.a").string(), "-Wl,--no-whole-archive"});
         for (std::string n : {"Qt6Widgets", "Qt6Gui", "Qt6Core"}) cmd.push_back(fs::exists(exe / (n + ".dll")) ? (exe / (n + ".dll")).string() : "-l" + n);
     }
 #endif

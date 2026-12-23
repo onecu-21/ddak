@@ -66,7 +66,7 @@ Zed: 명령 팔레트에서 `zed: install dev extension`을 고르고 이 저장
 | `src/llvm.cpp` | 바이트코드 → LLVM (JIT, AOT) |
 | `src/builtins.cpp`, `modules.cpp`, `net.cpp`, `bigint.cpp`, `number.cpp` | 내장 함수, 모듈, 숫자 타입 |
 | `src/port.cpp` | Linux, macOS, Windows의 차이 |
-| `src/ffi.cpp`, `gui.cpp`, `webview.cpp` | 필요할 때만 불러오는 플러그인 |
+| `src/ffi.cpp`, `qt.cpp`, `webview.cpp` | 필요할 때만 불러오는 플러그인 |
 
 macOS와 Windows에서 빌드하는 방법은 [.github/workflows/build.yml](.github/workflows/build.yml)에 있다.
 

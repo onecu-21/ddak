@@ -458,16 +458,18 @@ struct Compiler {
             return;
         }
         if (!im.quoted) {
-            const char* pre = modulePrelude(im.path);
+            // Until gui has a syntax of its own it is another name for qt.
+            const std::string name = im.path == "gui" ? "qt" : im.path;
+            const char* pre = modulePrelude(name);
             if (!pre && im.path == "fs") fail(im.pos, "파일 함수는 'os'에 있습니다. import os; 후 os::read(...)처럼 쓰세요");
             if (!pre) fail(im.pos, "'" + im.path + "'라는 내장 모듈이 없습니다. 내 파일이라면 import \"" + im.path + "\"; 로 쓰세요");
-            auto*& b = modules["<" + im.path + ">"];
+            auto*& b = modules["<" + name + ">"];
             if (!b) {
                 b = new Module;
                 b->builtin = true;
-                b->name = im.path;
-                P->modules.push_back(im.path);
-                load(b, pre, "<" + im.path + ">", true);
+                b->name = name;
+                P->modules.push_back(name);
+                load(b, pre, "<" + name + ">", true);
             }
             m->named[im.alias.empty() ? im.path : im.alias] = b;
             return;

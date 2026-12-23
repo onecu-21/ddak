@@ -108,8 +108,8 @@ jobs:
         with: { name: "ddak-linux-${{ matrix.cpu }}" }
       - run: tar xzf ddak-linux-*.tar.gz && echo "DDAK=$PWD/ddak-linux-${{ matrix.cpu }}/bin/ddak" >> "$GITHUB_ENV"
       - run: $DDAK --version && $DDAK examples/hello.ddak && echo 'import http; int main() { cout << http::get("https://example.com").status << endl; }' > /tmp/h.ddak && $DDAK /tmp/h.ddak
-      - { name: tests, run: "SKIP='gui|webview' tests/run.sh jit" }
-      - { name: tests aot, run: "SKIP='gui|webview|cpp|lang/error.ddak' tests/run.sh aot" }
+      - { name: tests, run: "SKIP='qt|webview' tests/run.sh jit" }
+      - { name: tests aot, run: "SKIP='qt|webview|cpp|lang/error.ddak' tests/run.sh aot" }
 
   try-macos:
     needs: macos
@@ -155,9 +155,9 @@ jobs:
             if ((Get-FileHash out.txt).Hash -ne (Get-FileHash "tests\lang\$t.out").Hash) { throw "$t differs" }
             "ok $t"
           }
-          cmd /c "ddak tests\lib\gui.ddak > out.txt"
-          if ($LASTEXITCODE) { throw "gui" }
-          if ((Get-FileHash out.txt).Hash -ne (Get-FileHash tests\lib\gui.out).Hash) { Get-Content out.txt; throw "gui differs" }
+          cmd /c "ddak tests\lib\qt.ddak > out.txt"
+          if ($LASTEXITCODE) { throw "qt" }
+          if ((Get-FileHash out.txt).Hash -ne (Get-FileHash tests\lib\qt.out).Hash) { Get-Content out.txt; throw "qt differs" }
           $p = Start-Process -PassThru ddak examples\counter_gui.ddak
           Start-Sleep 6
           if ($p.HasExited) { throw "the window closed: $($p.ExitCode)" }

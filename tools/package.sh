@@ -16,11 +16,11 @@ fi
 case $OS in
 linux)
   cp "$B/ddak" "$D/bin/"; cp "$B"/libddak_*.so "$D/lib/ddak/"
-  # The C and C++ libraries stay those of the system. Qt and WebKitGTK do too: gui and webview need them installed.
+  # The C and C++ libraries stay those of the system. Qt and WebKitGTK do too: qt and webview need them installed.
   ldd "$B/ddak" "$B/libddak_clang.so" | awk '$2 == "=>" && $3 ~ /^\// {print $1, $3}' | sort -u |
     grep -Ev '^(libc|libm|libdl|libpthread|librt|libresolv|libstdc\+\+|libgcc_s)\.so' | while read -r n p; do cp -L "$p" "$D/lib/ddak/$n"; done
   chmod u+w "$D"/lib/ddak/*.so*
-  for f in "$D"/lib/ddak/*.so*; do case $f in *libddak_gui*|*libddak_webview*) ;; *) patchelf --set-rpath '$ORIGIN' "$f";; esac; done
+  for f in "$D"/lib/ddak/*.so*; do case $f in *libddak_qt*|*libddak_webview*) ;; *) patchelf --set-rpath '$ORIGIN' "$f";; esac; done
   patchelf --set-rpath '$ORIGIN/../lib/ddak' "$D/bin/ddak"
   strip "$D/bin/ddak" "$D"/lib/ddak/libddak_*.so
   tar -C dist -czf "dist/$NAME.tar.gz" "$NAME";;
@@ -35,15 +35,15 @@ macos)
 windows)
   cp "$B/ddak.exe" "$D/bin/"
   ldd "$B/ddak.exe" | awk '$3 ~ /^\/ucrt64\// {print $3}' | sort -u | xargs -I{} cp {} "$D/bin/"
-  if [ -f "$B/libddak_gui.dll" ]; then
-    cp "$B/libddak_gui.dll" "$B/libddakgui.a" "$D/lib/ddak/"
+  if [ -f "$B/libddak_qt.dll" ]; then
+    cp "$B/libddak_qt.dll" "$B/libddakqt.a" "$D/lib/ddak/"
     for f in platforms/qwindows styles/qmodernwindowsstyle imageformats/qjpeg imageformats/qgif imageformats/qico; do
       p=$MINGW_PREFIX/share/qt6/plugins/$f.dll
       if [ -f "$p" ]; then mkdir -p "$D/lib/ddak/qt/${f%/*}"; cp "$p" "$D/lib/ddak/qt/${f%/*}/"; fi
     done
     [ -f "$D/lib/ddak/qt/platforms/qwindows.dll" ]
     PATH="$PWD/$D/bin:$PATH" ldd "$D"/lib/ddak/*.dll "$D"/lib/ddak/qt/*/*.dll | awk '$3 ~ /^\/ucrt64\// {print $3}' | sort -u | xargs -I{} cp {} "$D/bin/"
-    strip "$D/lib/ddak/libddak_gui.dll"
+    strip "$D/lib/ddak/libddak_qt.dll"
   fi
   strip "$D/bin/ddak.exe"
   (cd dist && zip -qr "$NAME.zip" "$NAME");;
