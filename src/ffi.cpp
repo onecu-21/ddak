@@ -12,6 +12,7 @@
 #include <clang/Sema/Sema.h>
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
 #include <llvm/Support/TargetSelect.h>
+#include <llvm/TargetParser/Host.h>
 #include <llvm/Support/raw_ostream.h>
 #include <iostream>
 
@@ -29,6 +30,23 @@ struct FirstError : DiagnosticConsumer {
         msg = std::string(b);
     }
 };
+#ifdef __APPLE__
+#define DDAK_DWARF_UNWIND
+#endif
+#ifdef DDAK_DWARF_UNWIND
+// On macOS the compiler writes Apple's compact unwind tables, which this JIT does not register: a C++ exception would find
+// no handler. Ask for DWARF tables as well.
+struct DwarfInterpreter : Interpreter {
+    static std::unique_ptr<llvm::orc::LLJITBuilder> builder() {
+        llvm::orc::JITTargetMachineBuilder m{llvm::Triple(llvm::sys::getProcessTriple())};
+        m.getOptions().MCOptions.EmitDwarfUnwind = llvm::EmitDwarfUnwindType::Always;
+        auto b = std::make_unique<llvm::orc::LLJITBuilder>();
+        b->setJITTargetMachineBuilder(std::move(m));
+        return b;
+    }
+    DwarfInterpreter(std::unique_ptr<CompilerInstance> ci, llvm::Error& e) : Interpreter(std::move(ci), e, builder()) {}
+};
+#endif
 struct Impl : FFI {
     std::unique_ptr<Interpreter> in;
     FirstError diag;
@@ -55,9 +73,15 @@ struct Impl : FFI {
         b.SetCompilerArgs(args);
         auto ci = b.CreateCpp();
         if (!ci) die(ci.takeError());
+#ifdef DDAK_DWARF_UNWIND
+        llvm::Error e = llvm::Error::success();
+        in = std::make_unique<DwarfInterpreter>(std::move(*ci), e);
+        if (e) die(std::move(e));
+#else
         auto i = Interpreter::create(std::move(*ci));
         if (!i) die(i.takeError());
         in = std::move(*i);
+#endif
         auto& d = diags();
         d.setClient(&diag, false);
         std::string err;
