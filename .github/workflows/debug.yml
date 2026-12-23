@@ -1,0 +1,7 @@
+name: debug
+on: { push: { branches: [ports] } }
+jobs:
+  m:
+    strategy: { fail-fast: false, matrix: { os: [macos-14, macos-15, macos-26, macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    steps: [ { run: "sw_vers; uname -m" } ]

@@ -101,7 +101,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.image }}
     steps:
-      - run: if command -v apt-get; then apt-get update && apt-get install -y g++ diffutils ca-certificates; else dnf install -y gcc-c++ diffutils tar gzip findutils; fi
+      - run: if command -v apt-get; then apt-get update && apt-get install -y g++ diffutils ca-certificates libsqlite3-dev; else dnf install -y gcc-c++ sqlite-devel diffutils tar gzip findutils; fi
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: "ddak-linux-${{ matrix.cpu }}" }
