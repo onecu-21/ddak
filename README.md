@@ -25,13 +25,13 @@ if (err) cout << err << endl;
 ## 설치
 
 - **Windows** (10 1903 이상, x64): [릴리스](https://github.com/onecu-21/ddak/releases/latest)에서 `ddak-windows-x64-setup.exe`를 받아 실행
-- **Linux** (x64, arm64, glibc 2.39 이상), **macOS** (15 이상, Apple Silicon):
+- **Linux** (x64, arm64, glibc 2.39 이상): 아래 명령. macOS는 다음 릴리스에 나온다.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/onecu-21/ddak/main/install.sh | sh
 ```
 
-실행에는 다른 것이 필요 없다. `ddak build`와 C/C++ `import`에는 C++ 컴파일러가 있어야 한다. Windows에는 아직 C/C++ `import`, `gui`, `webview`가 없고, macOS에는 `webview`가 없다.
+실행에는 다른 것이 필요 없다. `ddak build`와 C/C++ `import`에는 C++ 컴파일러가 있어야 한다. Windows에는 아직 C/C++ `import`, `gui`, `webview`가 없다.
 
 ## 빌드
 

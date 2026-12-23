@@ -3,7 +3,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/onecu-21/ddak/main/install.sh | sh
 # DDAK_VERSION=v0.1 picks a release, DDAK_HOME another directory. To uninstall, delete ~/.local/share/ddak and ~/.local/bin/ddak.
 set -eu
-case "$(uname -s)" in Linux) os=linux;; Darwin) os=macos;; *) echo "Linux와 macOS만 됩니다. Windows는 설치 파일을 받으세요: https://github.com/onecu-21/ddak/releases" >&2; exit 1;; esac
+case "$(uname -s)" in Linux) os=linux;; Darwin) echo "macOS 버전은 아직 릴리스되지 않았습니다. 소스에서 빌드하세요: https://github.com/onecu-21/ddak" >&2; exit 1;; *) echo "이 스크립트는 Linux용입니다. Windows는 설치 파일을 받으세요: https://github.com/onecu-21/ddak/releases" >&2; exit 1;; esac
 case "$(uname -m)" in x86_64|amd64) cpu=x64;; arm64|aarch64) cpu=arm64;; *) echo "지원하지 않는 CPU입니다: $(uname -m)" >&2; exit 1;; esac
 if [ "$os$cpu" = macosx64 ]; then echo "Intel Mac용은 아직 없습니다. 소스에서 빌드하세요" >&2; exit 1; fi
 name=ddak-$os-$cpu
