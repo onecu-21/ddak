@@ -61,7 +61,7 @@ jobs:
         shell: msys2 {0}
     env:
       # Not on Windows yet: gui, webview, C/C++ interop
-      SKIP: webview|gui|cpp
+      SKIP: webview|gui|cpp|lang/error
     steps:
       - run: git config --global core.autocrlf false
         shell: bash

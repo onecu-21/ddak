@@ -12,8 +12,9 @@ int main() {
     string dir = "/tmp/ddak-test-" + crypto::random_hex(6); os::mkdir(dir + "/sub");
     os::write(dir + "/a.txt", "one\n"); os::append(dir + "/a.txt", "둘"); os::copy(dir + "/a.txt", dir + "/b.txt");
     cout << os::read(dir + "/b.txt") << os::size(dir + "/a.txt") << os::list(dir) << os::is_dir(dir + "/sub") << os::exists(dir + "/zz") << endl;
-    auto r = os::run("echo hi; exit 3"); cout << r.out << r.code << os::env("NOPE_X").empty() << (os::cpu_count() > 0) << endl;
-    os::run("rm -r " + dir); cout << os::exists(dir) << endl;
+    bool win = os::platform() == "windows";  // the commands go to cmd.exe there
+    auto r = os::run("echo hi&& exit 3"); cout << r.out.trim() << endl << r.code << os::env("NOPE_X").empty() << (os::cpu_count() > 0) << endl;
+    os::run(win ? "rmdir /s /q " + dir.replace("/", "\\") : "rm -r " + dir); cout << os::exists(dir) << endl;
     channel<string> c; int t0 = time::now_ms();
     for (int i = 3; i > 0; i--) go [=] { time::sleep(i * 40); c <- to_string(i); }();
     cout << <-c << <-c << <-c; int el = time::now_ms() - t0; cout << " " << (el >= 115 && el < 400) << " " << time::format(0, "%Y").size() << endl;

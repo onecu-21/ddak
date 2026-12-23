@@ -1,6 +1,7 @@
 // Type checking and bytecode generation in one pass over the AST.
 #include "compiler.h"
 #include "parser.h"
+#include "port.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -447,7 +448,7 @@ struct Compiler {
             if (!im.link.empty()) links.push_back(im.link);
             if (!ffi) {
                 ffi = loadFFI(links, fs::path(m->path).parent_path().string());
-                if (!ffi) fail(im.pos, "C/C++ 연동 플러그인(libddak_clang.so)을 불러올 수 없습니다");
+                if (!ffi) fail(im.pos, std::string(platformName) == "windows" ? "Windows에서는 C/C++ 연동이 아직 안 됩니다" : "C/C++ 연동 플러그인(libddak_clang.so)을 불러올 수 없습니다");
             } else if (!im.link.empty()) loadFFI({im.link}, fs::path(m->path).parent_path().string());
             std::string err;
             if (std::find(foreignLines.begin(), foreignLines.end(), line) == foreignLines.end()) {
