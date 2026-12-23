@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include <vector>
 #define GC_THREADS
+#define GC_NO_INLINE_STD_NEW  // on Windows gc_cpp.h would replace the global operator new
 #include <gc/gc.h>
 #include <gc/gc_allocator.h>
 #include <gc/gc_cpp.h>
