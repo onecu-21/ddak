@@ -41,7 +41,7 @@ int main() {
 }
 ```
 
-변수를 바꾸면 화면이 바뀐다. 다른 예제는 [examples/updown.ddak](examples/updown.ddak). Qt 방식 그대로 쓰려면 `import qt;`.
+변수를 바꾸면 화면이 바뀐다. 자세한 설명은 [docs/new-syntax.md](docs/new-syntax.md), 다른 예제는 [examples/updown.ddak](examples/updown.ddak). Qt 방식 그대로 쓰려면 `import qt;`.
 
 ## 객체지향인가요?
 
