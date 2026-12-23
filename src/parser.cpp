@@ -79,7 +79,7 @@ struct Parser {
         }
     }
     bool atCast() {  // after '(': a type that can only be a type, then ')'
-        static const std::set<std::string> known = {"bool", "float", "string", "size_t", "ptrdiff_t", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t"};
+        static const std::set<std::string> known = {"bool", "float", "bigint", "string", "size_t", "ptrdiff_t", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t"};
         size_t k = p;
         while (isNumWord(t[k])) k++;
         if (k > p) return t[k].is(")");

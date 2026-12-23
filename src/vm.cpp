@@ -95,6 +95,7 @@ static bool readValue(Type* t, Slot* dst) {
             dst->i = wrapInt(v, t->wrap());
             return true;
         }
+        case K::BigInt: if (!readNumber(s, false)) { if (!s.empty() || inPeek() >= 0) dst->i = 0; return false; } return bigParse(s, dst);
         case K::Double: if (!readNumber(s, true)) { if (!s.empty() || inPeek() >= 0) dst->d = 0; return false; } dst->d = strtod(s.c_str(), nullptr); if (t->bits == 32) dst->d = (float)dst->d; return true;
         case K::Bool: if (!readNumber(s, false)) return false; dst->i = strtoll(s.c_str(), nullptr, 10) != 0; return true;
         case K::Char: {
@@ -220,6 +221,7 @@ void ddakCall(Ctx* c, Function* f, Slot* R) {
         std::string key;
         for (int i = 0; i < f->nparams; i++) {
             if (f->paramKinds[i] == K::String) { auto* s = (Str*)R[i].p; key.append((char*)&s->len, 8); key.append(s->data, s->len); }
+            else if (f->paramKinds[i] == K::BigInt) key += bigStr(R[i], 62) + ' ';
             else key.append((char*)&R[i], 8);
         }
         if (!f->cache) f->cache = new MemoCache;
@@ -451,6 +453,7 @@ H(PRINT) {
             s = (neg ? "-" : "") + std::string(width - dw, zero ? '0' : ' ') + (neg ? s.substr(1) : s);
         }
     } else if (t->k == K::Bool && o.boolalpha) s = R[a].i ? "true" : "false";
+    else if (t->k == K::BigInt && o.base != 10) s = bigStr(R[a], (int)o.base);
     else if ((t->k == K::Int || t->k == K::ULong) && o.base != 10) {
         char buf[32];
         uint64_t v = (uint64_t)R[a].i;

@@ -17,7 +17,8 @@ enum class K : uint8_t {
     WaitGroup, Mutex, Json, Foreign, Native, Null,
     Error,   // nullptr or an immutable Str*
     ULong,   // unsigned 64-bit; every other integer type is Int with a width and keeps its value in the signed slot
-    Set, Enum, Stream
+    Set, Enum, Stream,
+    BigInt   // immutable, nullptr is 0; see bigint.cpp
 };
 
 struct Type {
@@ -88,7 +89,7 @@ struct JsonVal {
     bool isInt = false;
     int64_t i = 0;
     double d = 0;
-    ::Str* s = nullptr;
+    ::Str* s = nullptr;                  // Str; Num: the digits of an integer that does not fit in i
     std::vector<JsonVal*, gc_allocator<JsonVal*>> arr;
     std::vector<std::pair<::Str*, JsonVal*>, gc_allocator<std::pair<::Str*, JsonVal*>>> obj;
 };
@@ -213,6 +214,15 @@ inline int64_t wrapInt(int64_t v, int64_t code) {
     }
     return v;
 }
+Slot bigFrom(int64_t v, bool uns);
+bool bigParse(const std::string& s, Slot* out);
+std::string bigStr(Slot s, int base = 10);
+int bigCmp(Slot a, Slot b);
+size_t bigHash(Slot s);
+double bigToD(Slot s);
+bool bigFromD(double d, Slot* out);                  // false for inf and nan
+bool bigToI(Slot s, Type* t, int64_t* out);          // false when t cannot hold it
+Slot bigAdd(Slot a, Slot b);
 struct NumFmt { char conv = 'g'; int prec = 6; };
 extern NumFmt gNumFmt;  // how display() writes doubles
 bool deepEq(Type* t, Slot a, Slot b);

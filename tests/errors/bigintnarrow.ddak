@@ -1,0 +1,2 @@
+// bigintnarrow.ddak:2:35: 에러: bigint을(를) int(으)로 바꿀 수 없습니다
+int main(){ bigint a = 5; int b = a; }

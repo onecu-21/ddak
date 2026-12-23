@@ -20,14 +20,14 @@ auto [text, err] = os::read("a.txt");
 if (err) cout << err << endl;
 ```
 
-자료구조, 생성자, 연산자 오버로딩, `switch`, 숫자 타입은 C++과 같다. 예제는 [examples/dijkstra.ddak](examples/dijkstra.ddak).
+자료구조, 생성자, 연산자 오버로딩, `switch`, 숫자 타입은 C++과 같다. 크기 제한이 없는 정수 `bigint`도 있다. 예제는 [examples/dijkstra.ddak](examples/dijkstra.ddak).
 
 ## 빌드
 
 Debian 13 기준:
 
 ```bash
-sudo apt install cmake ninja-build clang-19 llvm-19-dev libclang-19-dev libgc-dev \
+sudo apt install cmake ninja-build clang-19 llvm-19-dev libclang-19-dev libgc-dev libgmp-dev \
     libcurl4-openssl-dev libssl-dev libsqlite3-dev qt6-base-dev libwebkit2gtk-4.1-dev
 cmake -S . -B build -G Ninja && ninja -C build
 ```

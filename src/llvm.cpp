@@ -408,7 +408,7 @@ int buildNative(Compiled& c, const std::string& outArg) {
         cmd.push_back("-L" + here);
         cmd.push_back("-l" + l);
     }
-    for (std::string s : {"-rdynamic", "-lgc", "-lcurl", "-lcrypto", "-lsqlite3", "-ldl"}) cmd.push_back(s);
+    for (std::string s : {"-rdynamic", "-lgc", "-lgmp", "-lcurl", "-lcrypto", "-lsqlite3", "-ldl"}) cmd.push_back(s);
     cmd.push_back("-Wl,--disable-new-dtags,-rpath," + fs::weakly_canonical(lib).string());
     int rc = shell(cmd);
     if (!rc) std::cerr << "만들었습니다: " << out << "\n";

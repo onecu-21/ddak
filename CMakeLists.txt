@@ -11,13 +11,13 @@ find_package(LLVM 19.1 REQUIRED CONFIG)
 find_package(PkgConfig REQUIRED)
 
 # Runtime: also linked into programs made by `ddak build`
-add_library(ddakrt STATIC src/runtime.cpp src/sched.cpp src/vm.cpp src/builtins.cpp src/entry.cpp src/modules.cpp src/net.cpp)
+add_library(ddakrt STATIC src/runtime.cpp src/bigint.cpp src/sched.cpp src/vm.cpp src/builtins.cpp src/entry.cpp src/modules.cpp src/net.cpp)
 # These two must not be inlined across stack switches.
 set_source_files_properties(src/sched.cpp PROPERTIES COMPILE_OPTIONS "-fno-ipa-cp;-fno-stack-protector")
 
 add_executable(ddak src/main.cpp src/lexer.cpp src/parser.cpp src/compiler.cpp src/llvm.cpp src/ffi_load.cpp)
 target_include_directories(ddak SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
-target_link_libraries(ddak PRIVATE -Wl,--whole-archive ddakrt -Wl,--no-whole-archive gc curl crypto sqlite3 dl LLVM-19)
+target_link_libraries(ddak PRIVATE -Wl,--whole-archive ddakrt -Wl,--no-whole-archive gc gmp curl crypto sqlite3 dl LLVM-19)
 target_link_directories(ddak PRIVATE ${LLVM_LIBRARY_DIRS})
 target_link_options(ddak PRIVATE -rdynamic)
 set_target_properties(ddak PROPERTIES BUILD_RPATH_USE_ORIGIN ON INSTALL_RPATH "$ORIGIN/../lib/ddak")

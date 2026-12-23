@@ -37,6 +37,12 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 - 섞어 쓸 때의 변환, 리터럴(`1LL`, `1u`, `1.5f`, `0b101`, 8진수 `017`)도 C++과 같음. `long`과 `long long`은 같은 타입
 - 넘치면 잘림 (`int`는 2의 보수로 돌아감). C++에서는 부호 있는 타입이 넘치면 정의되지 않은 동작
 - C++과 다른 점: `size()`는 부호 있는 `long long`. `v.size() - 1`이 빈 벡터에서도 `-1`이고, 못 찾은 위치 `-1`과 바로 비교됨
+- [확정] `bigint`: 크기 제한이 없는 정수. GMP로 계산
+  - `bigint x = 5;`, `bigint("123...")`, `bigint("0xff")`. `long long`에 안 들어가는 정수 리터럴은 그대로 `bigint`
+  - `+ - * / % & | ^ ~ << >>`, 비교, `++`, `+=`, `cin`, `cout`, `to_string`, 조건문. `/`와 `%`는 `int`처럼 0 쪽으로 버림
+  - `abs` `min` `max` `gcd` `lcm` `sqrt`(정수 제곱근) `pow(b, e)` `pow(b, e, m)`(나머지 거듭제곱)
+  - 정수는 자동으로 `bigint`가 됨. 반대는 `(long long)x`로 직접 바꾸고, 범위를 벗어나면 에러. `double`과는 섞어 계산할 수 없음
+  - `vector` `map` `set`의 원소, `sort` `sum`, `json`(자릿수 그대로), `memo`에도 씀. C/C++로는 못 넘김
 - `using ll = long long;`, `typedef`, `(int)x`, `int(x)`, `static_cast<int>(x)`
 
 ## struct와 함수 [확정: C++과 같음]

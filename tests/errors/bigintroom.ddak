@@ -1,0 +1,2 @@
+// bigintroom.ddak:2: 실행 에러: bigint가 너무 커집니다
+int main(){ cout << pow(bigint(10), 9999999999999); }
