@@ -1,4 +1,15 @@
-C++처럼 쓰는데 헤더도 `delete`도 빌드 설정도 없는 언어, Ddak(딸깍)의 첫 릴리스입니다. macOS 버전은 다음 릴리스에 나옵니다.
+## 새로운 것
+
+- **`gui`가 우리 문법이 됐습니다.** `gui.window("제목") { gui.button("확인") { ... } }`. 변수를 바꾸면 화면이 저절로 바뀝니다. 예전 Qt 방식은 `import qt;`
+- **Windows에서도 `gui`와 `qt`가 됩니다.** Qt는 설치 파일에 들어 있습니다.
+- **모듈을 점으로 씁니다:** `os.read(...)`, `http.get(...)`. `::`도 그대로 됩니다.
+- **내 모듈:** `ddak add 파일`, `ddak add 주인/저장소` 뒤에 `import 이름;`
+- **`number` 계산:** `number(0.1) + 0.2 == 0.3`이 참이 됩니다.
+- **Zed 확장:** 저장소의 `editors/zed`
+
+**0.1에서 올릴 때:** `import gui;`와 `gui::Window`를 쓰던 코드는 `import qt as gui;`로 바꾸면 그대로 됩니다.
+
+macOS 버전은 아직 없습니다.
 
 ## 설치
 
@@ -10,23 +21,12 @@ C++처럼 쓰는데 헤더도 `delete`도 빌드 설정도 없는 언어, Ddak(�
 curl -fsSL https://raw.githubusercontent.com/onecu-21/ddak/main/install.sh | sh
 ```
 
-## 써 보기
-
-```cpp
-int main() { cout << "딸깍" << endl; }
-```
-
-```bash
-ddak main.ddak           # 실행
-ddak build main.ddak     # 네이티브 실행 파일 (g++ 필요)
-```
-
 ## 플랫폼별 차이
 
 | | Linux | Windows |
 |---|---|---|
 | 언어, 표준 모듈, JIT | O | O |
 | `ddak build` | g++ 필요 | MSYS2의 g++ 필요 |
+| `gui`, `qt` | Qt 6 설치 필요 | O |
 | C/C++ `import` | g++ 필요 | 아직 안 됨 |
-| `gui` | Qt 6 설치 필요 | 아직 안 됨 |
 | `webview` | WebKitGTK 4.1 설치 필요 | 아직 안 됨 |

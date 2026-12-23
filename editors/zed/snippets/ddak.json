@@ -1,7 +1,56 @@
 {
-  "main": { "prefix": "main", "body": ["int main() {", "    $0", "}"], "description": "main 함수" },
-  "에러 받기": { "prefix": "err", "body": ["auto [${1:value}, err] = ${2:f()};", "if (err) {", "    $0", "}"], "description": "auto [값, err]" },
-  "goroutine": { "prefix": "go", "body": ["go [=] {", "    $0", "}();"], "description": "동시에 실행" },
-  "select": { "prefix": "select", "body": ["select {", "    case ${1:int x} = <-${2:ch}:", "        $0", "}"], "description": "channel 기다리기" },
-  "gui": { "prefix": "gui", "body": ["import gui;", "", "int main() {", "    auto win = new gui::Window(\"${1:제목}\", 320, 160);", "    auto button = new gui::Button(\"${2:딸깍}\");", "    button->on_click = [=] { $0 };", "    win->add(button);", "    win->run();", "}"], "description": "GUI 창" }
+  "main": {
+    "prefix": "main",
+    "body": [
+      "int main() {",
+      "    $0",
+      "}"
+    ],
+    "description": "main 함수"
+  },
+  "에러 받기": {
+    "prefix": "err",
+    "body": [
+      "auto [${1:value}, err] = ${2:f()};",
+      "if (err) {",
+      "    $0",
+      "}"
+    ],
+    "description": "auto [값, err]"
+  },
+  "goroutine": {
+    "prefix": "go",
+    "body": [
+      "go [=] {",
+      "    $0",
+      "}();"
+    ],
+    "description": "동시에 실행"
+  },
+  "select": {
+    "prefix": "select",
+    "body": [
+      "select {",
+      "    case ${1:int x} = <-${2:ch}:",
+      "        $0",
+      "}"
+    ],
+    "description": "channel 기다리기"
+  },
+  "gui": {
+    "prefix": "gui",
+    "body": [
+      "import gui;",
+      "",
+      "int main() {",
+      "    int count = 0;",
+      "",
+      "    gui.window(\"${1:제목}\", 320, 160) {",
+      "        gui.label(count);",
+      "        gui.button(\"${2:딸깍}\") { count++;$0 }",
+      "    }",
+      "}"
+    ],
+    "description": "GUI 창"
+  }
 }

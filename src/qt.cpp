@@ -23,7 +23,7 @@
 #undef TEXT
 #endif
 
-static QApplication* app() {
+QApplication* app() {
     static int argc = 1;
     static char name[] = "ddak";
     static char* argv[] = {name, nullptr};

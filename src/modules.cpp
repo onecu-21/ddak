@@ -162,6 +162,82 @@ Response request(string method, string url, string body, map<string, string> hea
 void serve(int port, func<string, Request> handler);
 void serve__2(int port, func<Response, Request> handler);
 )"},
+{"gui", R"(
+void __begin(); void __end(); bool window(string title = "", int width = 400, int height = 300);
+void __at(long long site); void __open(); void __close(); void __handler(); void __handled();
+bool __edited(); bool __entered(); string __text(); int __value(); void __sync(string shown, bool ok);
+void row(); void column(); void grid(int columns); void scroll(); void group(string title);
+void __label(string text);
+void label(string text) { __label(text); }
+string __num(double v);
+void label(int v) { __label(to_string(v)); }
+void label(long long v) { __label(to_string(v)); }
+void label(unsigned long long v) { __label(to_string(v)); }
+void label(double v) { __label(__num(v)); }
+void label(number v) { __label(to_string(v)); }
+void label(bigint v) { __label(to_string(v)); }
+bool button(string text);
+void __input(string shown, int kind, string hint, bool blank);
+bool input(string& v, string hint = "") { __input(v, 0, hint, false); if (__edited()) { v = __text(); __sync(v, true); } return __entered(); }
+bool input(int& v, string hint = "") {
+    __input(to_string(v), 1, hint, v == 0);
+    if (__edited()) {
+        string s = __text();
+        if (s.empty()) { v = 0; __sync(to_string(v), true); }
+        else { auto [x, e] = stoi(s); if (!e) v = x; __sync(to_string(v), e == nullptr); }
+    }
+    return __entered();
+}
+bool input(long long& v, string hint = "") {
+    __input(to_string(v), 1, hint, v == 0);
+    if (__edited()) {
+        string s = __text();
+        if (s.empty()) { v = 0; __sync(to_string(v), true); }
+        else { auto [x, e] = stoll(s); if (!e) v = x; __sync(to_string(v), e == nullptr); }
+    }
+    return __entered();
+}
+bool input(double& v, string hint = "") {
+    __input(__num(v), 2, hint, v == 0);
+    if (__edited()) {
+        string s = __text();
+        if (s.empty()) { v = 0; __sync(__num(v), true); }
+        else { auto [x, e] = stod(s); if (!e) v = x; __sync(__num(v), e == nullptr); }
+    }
+    return __entered();
+}
+bool input(number& v, string hint = "") {
+    __input(to_string(v), 2, hint, v == 0);
+    if (__edited()) {
+        string s = __text();
+        if (s.empty()) { v = 0; __sync(to_string(v), true); }
+        else { auto [x, e] = number(s); if (!e) v = x; __sync(to_string(v), e == nullptr); }
+    }
+    return __entered();
+}
+void __textarea(string shown, string hint);
+bool textarea(string& v, string hint = "") { __textarea(v, hint); if (!__edited()) return false; v = __text(); __sync(v, true); return true; }
+void __checkbox(string text, bool on);
+bool checkbox(string text, bool& v) { __checkbox(text, v); if (!__edited()) return false; v = __value() != 0; return true; }
+void __choices(vector<string> items, int index);
+bool __select(vector<string> items, int& index) { __choices(items, index); if (!__edited()) return false; index = __value(); return true; }
+bool __select(vector<string> items, string& v) {
+    int at = -1;
+    for (int i = 0; i < items.size(); i++) if (items[i] == v) { at = i; break; }
+    __choices(items, at);
+    if (!__edited()) return false;
+    v = items[__value()];
+    return true;
+}
+void __slider(int v, int low, int high);
+bool slider(int& v, int low = 0, int high = 100) { __slider(v, low, high); if (!__edited()) return false; v = __value(); return true; }
+bool timer(int ms); bool key(string name);
+void progress(int percent); void image(string path); void space(int size = 0); void line();
+void __color(string c); void __background(string c); void __size(int px); void __bold(bool on = true); void __width(int px); void __height(int px);
+void __tooltip(string text); void __enabled(bool on); void __align(string where); void __gap(int px); void __padding(int px); void __password(bool on = true);
+void message(string text); bool confirm(string text); void close();
+void __press(string text); void __type(int nth, string text);
+)"},
 {"qt", R"(
 void message(string text);
 void timer(int ms, func<void> f);
@@ -232,13 +308,13 @@ const char* modulePrelude(const std::string& n) {
 }
 
 void loadPlugin(const std::string& m) {
-    if (m != "qt" && m != "webview") return;
+    if (m != "gui" && m != "qt" && m != "webview") return;
 #ifdef _WIN32
     if (m == "webview") { fprintf(stderr, "Windows에서는 webview 모듈이 아직 안 됩니다\n"); _exit(1); }
     if (findNative("qt::message")) return;  // linked in by `ddak build`
-    std::string f = "libddak_" + m + ".dll", err;
+    std::string f = "libddak_" + (m == "gui" ? "qt" : m) + ".dll", err;
 #else
-    std::string f = "libddak_" + m + ".so", err;
+    std::string f = "libddak_" + (m == "gui" ? "qt" : m) + ".so", err;
 #endif
     fs::path exe = exePath().parent_path();
     for (fs::path p : {exe / f, exe / "../lib/ddak" / f, fs::path(f)}) {
@@ -371,7 +447,7 @@ NATIVE("time::format") {
 }
 std::mt19937_64& rng() { static std::mt19937_64 g(std::random_device{}()); return g; }
 NATIVE("random::range") {
-    if (a[0].i > a[1].i) rtError(c, "random::range의 범위가 거꾸로입니다");
+    if (a[0].i > a[1].i) rtError(c, "random.range의 범위가 거꾸로입니다");
     a[0].i = std::uniform_int_distribution<int64_t>(a[0].i, a[1].i)(rng());
 }
 NATIVE("random::real") { a[0].d = std::uniform_real_distribution<double>(0, 1)(rng()); }

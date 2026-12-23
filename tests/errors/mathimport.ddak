@@ -1,2 +1,2 @@
-// import math; 후 math::cbrt
+// import math; 후 math.cbrt
 int main() { cout << cbrt(8) << endl; }

@@ -1,22 +1,13 @@
 import gui;
 
-void reset(gui::Label* label) {
-    label->text = "0";
-}
-
 int main() {
-    auto win = new gui::Window("카운터", 320, 160);
-    auto label = new gui::Label("0");
-    auto plus = new gui::Button("+1");
-    auto clear = new gui::Button("초기화");
+    int count = 0;
 
-    // 코드를 바로 쓰기
-    plus->on_click = [=] {
-        label->text = to_string(stoi(label->text) + 1);
-    };
-    // 함수 호출
-    clear->on_click = [=] { reset(label); };
-
-    win->add(label, new gui::Row(plus, clear));
-    win->run();
+    gui.window("카운터", 320, 160) {
+        gui.label(count).size(32).align("center");
+        gui.row {
+            gui.button("+1") { count++; }
+            gui.button("초기화") { count = 0; }
+        }
+    }
 }

@@ -1,5 +1,6 @@
 // Type checking and bytecode generation in one pass over the AST.
 #include "compiler.h"
+#include "packages.h"
 #include "parser.h"
 #include "port.h"
 #include <algorithm>
@@ -120,6 +121,7 @@ struct Compiler {
     FFI* ffi = nullptr;
     int ffiCount = 0;
     std::string rootDir;
+    bool checkOnly = false;
     std::map<std::string, Module*> modules;
     std::vector<Module*> order;                // dependencies first
     std::map<std::string, Type*> interned;
@@ -458,11 +460,16 @@ struct Compiler {
             return;
         }
         if (!im.quoted) {
-            // Until gui has a syntax of its own it is another name for qt.
-            const std::string name = im.path == "gui" ? "qt" : im.path;
+            const std::string& name = im.path;
             const char* pre = modulePrelude(name);
-            if (!pre && im.path == "fs") fail(im.pos, "파일 함수는 'os'에 있습니다. import os; 후 os::read(...)처럼 쓰세요");
-            if (!pre) fail(im.pos, "'" + im.path + "'라는 내장 모듈이 없습니다. 내 파일이라면 import \"" + im.path + "\"; 로 쓰세요");
+            if (!pre && im.path == "fs") fail(im.pos, "파일 함수는 'os'에 있습니다. import os; 후 os.read(...)처럼 쓰세요");
+            if (!pre) {
+                std::string file = findModule(name, fs::path(m->path).parent_path().string());
+                if (file.empty()) fail(im.pos, "'" + name + "'라는 모듈이 없습니다. 내 파일이라면 import \"" + name + "\"; 로 쓰고, 모듈로 쓰려면 ddak add로 추가하세요");
+                Module* o = loadModule(file, name, im.pos);
+                m->named[im.alias.empty() ? name : im.alias] = o;
+                return;
+            }
             auto*& b = modules["<" + name + ">"];
             if (!b) {
                 b = new Module;
@@ -2573,11 +2580,13 @@ struct Compiler {
                     std::string l = foreignList(args, 0, as);
                     return foreign(n + "(" + l + ")", as, e->pos);
                 }
-                if (std::string(modulePrelude("math")).find(" " + n + "(") != std::string::npos) fail(c->pos, "'" + n + "'은(는) math 모듈에 있습니다. import math; 후 math::" + n + "(...)처럼 쓰세요");
+                if (std::string(modulePrelude("math")).find(" " + n + "(") != std::string::npos) fail(c->pos, "'" + n + "'은(는) math 모듈에 있습니다. import math; 후 math." + n + "(...)처럼 쓰세요");
                 std::vector<std::string> ns = {"sort", "swap", "min", "max", "abs", "to_string", "stoi", "stod", "sqrt", "pow", "getline", "reverse", "exit", "assert", "close", "join", "lower_bound", "upper_bound", "accumulate", "max_element", "min_element", "unique", "next_permutation", "count", "find", "fill", "remove", "rotate", "gcd", "lcm", "clamp", "sum", "make_pair", "stoll"};
                 for (auto& [k, y] : F->m->syms) if (y.f) ns.push_back(k);
                 for (auto* o : F->m->open) for (auto& [k, y] : o->syms) if (y.f && !y.priv) ns.push_back(k);
-                fail(c->pos, "'" + n + "'라는 함수가 없습니다" + suggest(n, ns));
+                size_t q = n.find("::");  // as it was written: os.reed
+                bool dot = q != std::string::npos && F->m->named.count(n.substr(0, q));
+                fail(c->pos, "'" + (dot ? n.substr(0, q) + "." + n.substr(q + 2) : n) + "'라는 함수가 없습니다" + suggest(n, ns));
             }
         }
         return callValue(expr(c), args, e->pos);
@@ -3910,9 +3919,10 @@ struct Compiler {
             }
         }
         auto it = root->syms.find("main");
+        if (checkOnly && (it == root->syms.end() || !it->second.f)) return {P, ffi, 0};
         if (it == root->syms.end() || !it->second.f) fail({root->file, 1, 1}, "main 함수가 없습니다. int main() { ... } 을 추가하세요");
         if (it->second.f->next) fail(it->second.f->next->d->pos, "main은 하나만 있어야 합니다");
-        if (!it->second.f->params.empty()) fail(it->second.f->d->pos, "main은 인자를 받지 않습니다. import os; 후 os::args()를 쓰세요");
+        if (!it->second.f->params.empty()) fail(it->second.f->d->pos, "main은 인자를 받지 않습니다. import os; 후 os.args()를 쓰세요");
         P->mainFunc = it->second.f->index;
         P->files = gSources.names;
         P->sources = gSources.texts;
@@ -3930,8 +3940,9 @@ struct Compiler {
 
 }  // namespace
 
-Compiled compileFile(const std::string& path, bool rewind) {
+Compiled compileFile(const std::string& path, bool rewind, bool checkOnly) {
     gRewind = rewind;
     Compiler c;
+    c.checkOnly = checkOnly;
     return c.run(path);
 }

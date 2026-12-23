@@ -74,7 +74,9 @@ void useStack(Goroutine* g) {
     sb.mem_base = g->st.low + g->st.size;
     GC_set_stackbottom(gcHandle, &sb);
 }
+int64_t turns = 0;
 __attribute__((noinline)) bool runG(Goroutine* g) {
+    turns++;
     cur = g;
     if (g->st.low) useStack(g);
     stackSwitch(schedSt, g->st);
@@ -152,6 +154,7 @@ void pollIO(int timeout) {
 int (*gCurlPoll)(pollfd*, int, int) = nullptr;
 
 Goroutine* currentG() { return cur; }
+int64_t schedTurns() { return turns; }
 void ready(Goroutine* g) { runq.push_back(g); }
 void park() { toSched(); }
 static const std::function<void()>* mainReq = nullptr;

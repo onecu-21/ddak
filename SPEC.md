@@ -89,7 +89,11 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 
 - `#include`, 전처리기, 전방 선언 없음
 - [제안] `import "utils/math";` (import를 쓴 파일 기준 경로, 확장자 생략)
-- [제안] `import "geometry" as geo;` → `geo::Point`
+- [제안] `import "geometry" as geo;` → `geo.Point`
+- [확정] 모듈 안의 것은 점으로: `os.read(...)`, `json.Value`. `::`도 됨. 같은 이름의 변수를 선언하면 그 뒤로는 변수
+- [확정] 내가 만든 모듈도 `import 이름;`. `ddak add 파일|폴더|주인/저장소`로 추가하고 `ddak list`, `ddak remove 이름`
+  - [제안] 찾는 순서: 내장 모듈, 이 파일의 폴더부터 위로 올라가며 `modules/`, `~/.ddak/modules/`
+  - [제안] 모듈은 `이름.ddak`이거나, `이름.ddak`이나 `main.ddak`이 든 폴더. 에러가 있으면 추가하지 않음
 - [제안] 전이되지 않음, 순환 import 허용, 숨길 것은 `private`
 
 ## C/C++ 연동 [확정: 지원]
@@ -107,11 +111,11 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 - [제안] `http` 서버는 cpp-httplib (libcurl은 클라이언트 전용)
 - [제안] 필수: `json`, `os`, `time`
 - [확정] 파일 함수는 따로 `fs`를 두지 않고 `os`에: `read` `write` `append` `exists` `is_dir` `size` `remove` `mkdir` `copy` `rename` `list`
-- [확정] `math`: C++ `<cmath>`와 같은 이름을 `math::`로. 아래 함수 중 첫 줄은 import 없이도 됨 (`bigint` 포함)
+- [확정] `math`: C++ `<cmath>`와 같은 이름을 `math.`로. 아래 함수 중 첫 줄은 import 없이도 됨 (`bigint` 포함)
   - `sqrt` `pow` `floor` `ceil` `round` `fabs` `sin` `cos` `tan` `asin` `acos` `atan` `atan2` `exp` `log` `log2` `log10` `hypot` `fmod` `abs` `min` `max` `clamp` `gcd` `lcm`
-  - [제안] `math::`만: `cbrt` `trunc` `llround` `sinh` `cosh` `tanh` `asinh` `acosh` `atanh` `exp2` `expm1` `log1p` `erf` `erfc` `tgamma` `lgamma` `remainder` `copysign` `fma` `lerp` `isnan` `isinf` `isfinite` `degrees` `radians`
+  - [제안] `math.`만: `cbrt` `trunc` `llround` `sinh` `cosh` `tanh` `asinh` `acosh` `atanh` `exp2` `expm1` `log1p` `erf` `erfc` `tgamma` `lgamma` `remainder` `copysign` `fma` `lerp` `isnan` `isinf` `isfinite` `degrees` `radians`
   - [제안] 정수: `isqrt` `is_prime`, 결과가 `bigint`인 `factorial` `comb` `perm`
-  - [제안] 상수: `math::pi` `e` `tau` `phi` `sqrt2` `ln2` `ln10` `inf` `nan`
+  - [제안] 상수: `math.pi` `e` `tau` `phi` `sqrt2` `ln2` `ln10` `inf` `nan`
 - [제안] 다음: `regex`, `random`, `thread` / 나중: `sqlite`, `crypto`
 
 ## 동시성 [확정: Go 방식]
@@ -128,8 +132,16 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 - `qt`: 이 언어 코드만으로 화면 설계
   - [확정] 위젯을 선언하고, 이벤트에 함수나 코드를 연결 (Qt 방식)
   - [확정] 백엔드는 Qt
-  - [확정] 구조는 Qt식, 이름은 우리의 짧은 이름 (`qt::Button`, `on_click`)
-- [확정] `gui`: 우리만의 문법으로 화면 설계. 문법은 아직 정하는 중이고, 그때까지 `import gui;`는 `import qt as gui;`와 같음
+  - [확정] 구조는 Qt식, 이름은 우리의 짧은 이름 (`qt.Button`, `on_click`)
+- [확정] `gui`: 우리 문법으로 화면 설계
+  - `gui.window("제목", 320, 180) { gui.label(msg); gui.button("확인") { ... } }`. `new`, 콜백, `run()`이 없음
+  - [확정] `window` `row` `column` `grid` `scroll` `group`의 `{ }`는 안에 들어갈 것, `button` 등의 `{ }`는 눌렀을 때 할 일
+  - [확정] 변수가 곧 화면: 변수를 바꾸면 화면이 바뀌고, `input` `checkbox` `slider` `select` `textarea`는 넘긴 변수를 바꿈
+  - [확정] 화면 코드에 `if`, `for`, 함수를 그대로 씀
+  - [확정] 모양은 뒤에 이어 붙임: `.color("red").width(100)`. `background` `size` `bold` `height` `tooltip` `enabled` `align` `gap` `padding` `password`
+  - [제안] 무슨 일이 있을 때마다 `window`의 `{ }`를 처음부터 다시 실행하고 달라진 곳만 고침. 계속 기억할 변수는 밖에 선언
+  - [제안] `return`은 그 `{ }`만 끝냄. `input`의 `{ }`는 Enter를 눌렀을 때, `checkbox` `slider` `select` `textarea`는 값이 바뀌었을 때
+  - [제안] `label` `progress` `image` `line` `space` `timer(ms) { }` `key("Space") { }` `message` `confirm` `close`. 창 안에서 연 창은 닫을 때까지 기다림
 
 ## 라이선스 [확정: GPL]
 
@@ -155,9 +167,9 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 ## 에러 처리 [확정: `auto [값, err]`]
 
 - `try`/`catch`/`throw` 없음. 에러는 `error` 타입의 값. 없으면 `nullptr`
-- 내장 함수와 C++ 함수: `auto [text, err] = os::read("a.txt");`, 값이 없는 함수는 `auto [err] = os::write(...);`
+- 내장 함수와 C++ 함수: `auto [text, err] = os.read("a.txt");`, 값이 없는 함수는 `auto [err] = os.write(...);`
 - `err`로 받지 않으면 줄 번호를 보여주고 종료
-- 식 안의 어느 내장 함수가 실패해도 `err`로 옴: `auto [n, err] = stoi(os::read("n.txt"));`
+- 식 안의 어느 내장 함수가 실패해도 `err`로 옴: `auto [n, err] = stoi(os.read("n.txt"));`
 - 실패하면 값은 기본값 (`0`, `""`, `nullptr`)
 - 직접 만든 함수는 `pair<T, error>`를 반환. `return 값;`, `return err;`, `return error("메시지");`
 - `err`는 조건에 바로 쓸 수 있고, `err.what()`은 메시지

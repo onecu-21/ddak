@@ -1,4 +1,5 @@
 #include "parser.h"
+#include <map>
 #include <set>
 
 namespace {
@@ -95,6 +96,25 @@ struct Parser {
         e->a = {x};
         return e;
     }
+    // ---- modules: os.read(...) is os::read(...) unless a variable of that name was declared before ----
+    std::set<std::string> mods, locals, fields, globals;
+    std::string guiName;
+    bool inFunc = false;
+    void scanImports() {
+        for (size_t i = 0; i + 2 < t.size(); i++) {
+            if (!t[i].is("import")) continue;
+            bool as = t[i + 2].is("as") && i + 3 < t.size();
+            if (t[i + 1].kind == Tk::Ident) {
+                std::string n = as ? t[i + 3].text : t[i + 1].text;
+                mods.insert(n);
+                if (t[i + 1].text == "gui") guiName = n;
+            } else if (t[i + 1].kind == Tk::Str && as) mods.insert(t[i + 3].text);
+        }
+    }
+    std::string declare(const std::string& n) { (inFunc ? locals : globals).insert(n); return n; }
+    bool isModule(const std::string& n) const { return mods.count(n) && !locals.count(n) && !fields.count(n) && !globals.count(n); }
+    // After the first part of a name: is there another one?
+    bool scope(const std::string& n) { if (!cur().is("::") && !(cur().is(".") && isModule(n))) return false; next(); return true; }
     TypeP type() {
         auto ty = std::make_shared<TypeNode>();
         ty->pos = cur().pos;
@@ -102,7 +122,7 @@ struct Parser {
         if (cur().kind != Tk::Ident) fail(cur().pos, "타입이 필요합니다");
         if (cur().is("decltype")) fail(cur().pos, "decltype은 없습니다. 비교 함수라면 bool operator()(...)가 있는 struct를 쓰세요");
         std::string n = isNumWord(cur()) ? numType(ty->isConst) : next().text;
-        while (cur().is("::")) { next(); n += "::" + ident("타입"); }
+        while (scope(n)) n += "::" + ident("타입");
         ty->name = n;
         if (cur().is("<")) {
             next();
@@ -259,7 +279,7 @@ struct Parser {
                 Param pa;
                 pa.type = type();
                 pa.pos = cur().pos;
-                pa.name = ident("매개변수");
+                pa.name = declare(ident("매개변수"));
                 e->params.push_back(pa);
                 if (!accept(",")) break;
             }
@@ -299,7 +319,8 @@ struct Parser {
             auto ty = std::make_shared<TypeNode>();
             ty->pos = cur().pos;
             ty->name = ident("타입");
-            while (accept("::")) ty->name += "::" + ident("타입");
+            if (ty->name == guiName && !guiName.empty()) fail(ty->pos, "gui는 new 없이 씁니다. 예: " + guiName + ".button(\"확인\") { ... }  예전 방식은 import qt;");
+            while (scope(ty->name)) ty->name += "::" + ident("타입");
             e->type = ty;
             if (accept("{")) { e->braces = true; e->a = argList("}"); }
             else if (accept("(")) e->a = argList(")");
@@ -343,7 +364,8 @@ struct Parser {
             }
             auto e = mk(Ex::Name, c.pos);
             e->text = ident("변수");
-            while (cur().is("::")) { next(); e->text += "::" + ident("이름"); }
+            if (atWidget(-1)) fail(c.pos, e->text + "." + peek().text + "은(는) 값이 아니라 한 문장으로 씁니다. 예: " + e->text + ".button(\"확인\") { ... }");
+            while (scope(e->text)) e->text += "::" + ident("이름");
             if (cur().is("{") && noBrace == 0) {
                 auto init = initList();
                 init->type = std::make_shared<TypeNode>();
@@ -398,7 +420,7 @@ struct Parser {
             next();
             auto b = mks(St::Binding, first->pos);
             b->type = first;
-            do b->names.push_back(ident("변수")); while (accept(","));
+            do b->names.push_back(declare(ident("변수"))); while (accept(","));
             expect("]");
             expect("=");
             b->expr = assign();
@@ -409,7 +431,7 @@ struct Parser {
             auto s = mks(St::Var, cur().pos);
             s->type = ty;
             s->watch = watch;
-            s->name = ident("변수");
+            s->name = declare(ident("변수"));
             if (accept("=")) s->expr = cur().is("{") ? initList() : assign();
             else if (cur().is("(")) { next(); s->args = argList(")"); s->hasCtor = true; }
             else if (cur().is("{")) s->expr = initList();
@@ -512,6 +534,7 @@ struct Parser {
             return s;
         }
         if (c.is("for")) return forStmt();
+        if (atWidget(0)) return widget();
         if (c.is("return")) {
             next();
             auto s = mks(St::Return, c.pos);
@@ -545,7 +568,7 @@ struct Parser {
             do {
                 auto v = mks(St::Var, cur().pos);
                 v->type = type();
-                v->name = ident("변수");
+                v->name = declare(ident("변수"));
                 if (accept("[")) { v->args.push_back(expr()); expect("]"); }
                 s->body.push_back(v);
             } while (accept(","));
@@ -555,6 +578,101 @@ struct Parser {
         StmtP s = simple();
         expect(";");
         return s;
+    }
+    // ---- gui.button("OK").width(80) { ... } ----
+    // The code of a window runs again after everything that happens, and the widgets are brought in line with it (src/gui.cpp).
+    static int widgetKind(const std::string& n) {  // 1 a window, 2 holds others, 3 the block is what to do, 4 no block, 0 not a widget
+        static const std::map<std::string, int> k = {{"window", 1}, {"row", 2}, {"column", 2}, {"grid", 2}, {"scroll", 2}, {"group", 2},
+            {"button", 3}, {"input", 3}, {"textarea", 3}, {"checkbox", 3}, {"select", 3}, {"slider", 3}, {"timer", 3}, {"key", 3},
+            {"label", 4}, {"progress", 4}, {"image", 4}, {"space", 4}, {"line", 4}};
+        auto it = k.find(n);
+        return it == k.end() ? 0 : it->second;
+    }
+    bool atWidget(int at) {  // at: where the name of the module is, seen from here
+        if (guiName.empty() || !isModule(guiName)) return false;
+        const Token& g = at < 0 ? t[p - 1] : cur();
+        return g.is(guiName.c_str()) && g.kind == Tk::Ident && peek(at + 1).is(".") && widgetKind(peek(at + 2).text);
+    }
+    ExprP guiCall(const std::string& f, std::vector<ExprP> args, Pos pos) {
+        auto n = mk(Ex::Name, pos), e = mk(Ex::Call, pos);
+        n->text = guiName + "::" + f;
+        e->a = {n};
+        e->a.insert(e->a.end(), args.begin(), args.end());
+        return e;
+    }
+    StmtP guiStmt(const std::string& f, std::vector<ExprP> args, Pos pos) { auto s = mks(St::Expr, pos); s->expr = guiCall(f, args, pos); return s; }
+    StmtP widget() {
+        static const std::set<std::string> looks = {"color", "background", "size", "bold", "width", "height", "tooltip", "enabled", "align", "gap", "padding", "password"};
+        Pos pos = next().pos;
+        next();
+        Pos at = cur().pos;
+        std::string n = next().text;
+        int kind = widgetKind(n);
+        std::vector<ExprP> args;
+        if (!cur().is("{") && !cur().is(".")) { expect("("); args = argList(")"); }  // gui.row { ... }
+        std::vector<StmtP> mods;
+        while (accept(".")) {
+            Pos mp = cur().pos;
+            std::string m = ident("모양");
+            if (!looks.count(m)) {
+                std::string all;
+                for (auto& l : looks) all += (all.empty() ? "" : ", ") + l;
+                fail(mp, "'" + m + "'은(는) 없습니다. 쓸 수 있는 것: " + all);
+            }
+            expect("(");
+            mods.push_back(guiStmt("__" + m, argList(")"), mp));
+        }
+        ExprP run;
+        if (cur().is("{")) {
+            if (kind == 4) fail(cur().pos, guiName + "." + n + "에는 { }를 붙일 수 없습니다");
+            // Called on the spot, so that `return` only leaves this block.
+            auto l = mk(Ex::Lambda, cur().pos);
+            l->capture = '&';
+            l->body = block();
+            run = mk(Ex::Call, l->pos);
+            run->a = {l};
+        } else if (kind <= 2) fail(cur().pos, guiName + "." + n + "(...) 뒤에는 { }가 필요합니다");
+        else expect(";");
+        auto body = mks(St::Block, pos), out = mks(St::Block, pos);
+        auto add = [](StmtP& b, StmtP s) { b->body.push_back(s); };
+        auto runs = [&](StmtP& b) { auto s = mks(St::Expr, pos); s->expr = run; add(b, s); };
+        ExprP make = guiCall(n == "select" ? "__select" : n, args, at);
+        if (kind == 1) {
+            for (auto& m : mods) add(body, m);
+            runs(body);
+            auto w = mks(St::While, pos);
+            w->expr = make;
+            w->then = body;
+            add(out, guiStmt("__begin", {}, pos));
+            add(out, w);
+            add(out, guiStmt("__end", {}, pos));
+            return out;
+        }
+        auto site = mk(Ex::Int, pos);
+        site->text = std::to_string(((long long)pos.file * 1000000 + pos.line) * 10000 + pos.col) + "ll";
+        add(out, guiStmt("__at", {site}, pos));
+        if (kind == 3) {
+            auto v = mks(St::Var, pos);
+            v->type = std::make_shared<TypeNode>();
+            v->type->pos = pos;
+            v->type->name = "bool";
+            v->name = "gui hit";
+            v->expr = make;
+            add(out, v);
+        } else { auto s = mks(St::Expr, pos); s->expr = make; add(out, s); }
+        for (auto& m : mods) add(out, m);
+        if (kind == 2) { add(out, guiStmt("__open", {}, pos)); runs(out); add(out, guiStmt("__close", {}, pos)); }
+        if (kind == 3 && run) {
+            add(body, guiStmt("__handler", {}, pos));
+            runs(body);
+            add(body, guiStmt("__handled", {}, pos));
+            auto i = mks(St::If, pos);
+            i->expr = mk(Ex::Name, pos);
+            i->expr->text = "gui hit";
+            i->then = body;
+            add(out, i);
+        }
+        return out;
     }
     StmtP forStmt() {
         Pos pos = next().pos;
@@ -588,6 +706,7 @@ struct Parser {
                 expect("]");
             } else if (cur().kind == Tk::Ident) names.push_back(next().text);
             if (!names.empty() && accept(":")) {
+                for (auto& n : names) declare(n);
                 auto s = mks(St::RangeFor, pos);
                 s->type = ty;
                 if (binding) s->names = names;
@@ -612,7 +731,7 @@ struct Parser {
                 expect("case");
                 if (looksLikeCaseDecl()) {
                     sc.declType = type();
-                    sc.name = ident("변수");
+                    sc.name = declare(ident("변수"));
                     expect("=");
                     expect("<-");
                     sc.chan = expr();
@@ -743,6 +862,7 @@ struct Parser {
         }
         while (true) {
             Param f{ty, n, np, nullptr};
+            fields.insert(n);
             if (accept("=")) f.def = cur().is("{") ? initList() : assign();
             else if (cur().is("{")) f.def = initList();
             else if (cur().is("[")) fail(cur().pos, "C 배열은 없습니다. vector<T>를 쓰세요");
@@ -758,6 +878,9 @@ struct Parser {
     }
     std::shared_ptr<FuncDecl> funcRest(TypeP ret, const std::string& name, Pos pos, bool ctor = false) {
         auto f = std::make_shared<FuncDecl>();
+        locals.clear();
+        inFunc = true;
+        struct Leave { bool& b; ~Leave() { b = false; } } leave{inFunc};
         f->pos = pos;
         f->name = name;
         f->ret = ret;
@@ -766,7 +889,7 @@ struct Parser {
             Param pa;
             pa.type = type();
             pa.pos = cur().pos;
-            if (cur().kind == Tk::Ident) pa.name = ident("매개변수");
+            if (cur().kind == Tk::Ident) pa.name = declare(ident("매개변수"));
             if (accept("=")) pa.def = cur().is("{") ? initList() : assign();
             else if (!f->params.empty() && f->params.back().def) fail(pa.pos, "기본값이 있는 인자 뒤의 인자에도 기본값이 필요합니다");
             f->params.push_back(pa);
@@ -831,6 +954,7 @@ struct Parser {
         Unit u;
         out = &u;
         scanTypes();
+        if (!prelude) scanImports();
         while (cur().kind != Tk::End) {
             if (cur().is("import")) { import(u); continue; }
             if (cur().is("using") || cur().is("typedef")) { alias(false); continue; }
@@ -855,6 +979,7 @@ struct Parser {
                     member(*sd);
                 }
                 accept(";");
+                fields.clear();
                 u.structs.push_back(sd);
                 continue;
             }
@@ -862,7 +987,7 @@ struct Parser {
             bool watch = accept("watch");
             while (accept("static") || accept("inline")) {}
             if (cur().kind != Tk::Ident) fail(cur().pos, "함수, struct, 전역 변수, import만 올 수 있습니다");
-            if (peek().kind == Tk::Ident || peek().is("<") || peek().is("::") || peek().is("*") || peek().is("&") || cur().is("const") || cur().is("constexpr") || isNumWord(cur())) {
+            if (peek().kind == Tk::Ident || peek().is("<") || peek().is("::") || (peek().is(".") && isModule(cur().text)) || peek().is("*") || peek().is("&") || cur().is("const") || cur().is("constexpr") || isNumWord(cur())) {
                 size_t save = p;
                 TypeP ty = type();
                 Pos np = cur().pos;

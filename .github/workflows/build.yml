@@ -107,9 +107,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: "ddak-linux-${{ matrix.cpu }}" }
       - run: tar xzf ddak-linux-*.tar.gz && echo "DDAK=$PWD/ddak-linux-${{ matrix.cpu }}/bin/ddak" >> "$GITHUB_ENV"
-      - run: $DDAK --version && $DDAK examples/hello.ddak && echo 'import http; int main() { cout << http::get("https://example.com").status << endl; }' > /tmp/h.ddak && $DDAK /tmp/h.ddak
-      - { name: tests, run: "SKIP='qt|webview' tests/run.sh jit" }
-      - { name: tests aot, run: "SKIP='qt|webview|cpp|lang/error.ddak' tests/run.sh aot" }
+      - run: $DDAK --version && $DDAK examples/hello.ddak && echo 'import http; int main() { cout << http.get("https://example.com").status << endl; }' > /tmp/h.ddak && $DDAK /tmp/h.ddak
+      - { name: tests, run: "SKIP='qt|gui|webview' tests/run.sh jit" }
+      - { name: tests aot, run: "SKIP='qt|gui|webview|cpp|lang/error.ddak' tests/run.sh aot" }
 
   try-macos:
     needs: macos
@@ -124,7 +124,7 @@ jobs:
           sudo mv /opt/homebrew /opt/homebrew-away
           D=ddak-macos-arm64/bin/ddak
           $D --version && $D examples/hello.ddak
-          echo 'import http; int main() { cout << http::get("https://example.com").status << endl; }' > /tmp/h.ddak && $D /tmp/h.ddak
+          echo 'import http; int main() { cout << http.get("https://example.com").status << endl; }' > /tmp/h.ddak && $D /tmp/h.ddak
           for t in math number go cpp stl; do i=/dev/null; [ -f tests/lang/$t.in ] && i=tests/lang/$t.in; $D tests/lang/$t.ddak < $i | diff - tests/lang/$t.out && echo "ok $t"; done
           $D build tests/lang/math.ddak -o /tmp/m && /tmp/m | diff - tests/lang/math.out && echo "ok build"
 
@@ -146,7 +146,7 @@ jobs:
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
           ddak --version; if ($LASTEXITCODE) { throw "version" }
           ddak examples\hello.ddak; if ($LASTEXITCODE) { throw "hello" }
-          Set-Content h.ddak 'import http; int main() { cout << http::get("https://example.com").status << endl; }'
+          Set-Content h.ddak 'import http; int main() { cout << http.get("https://example.com").status << endl; }'
           ddak h.ddak; if ($LASTEXITCODE) { throw "http" }
           foreach ($t in 'math', 'go', 'stl', 'bigint') {
             $in = if (Test-Path "tests\lang\$t.in") { "tests\lang\$t.in" } else { "NUL" }
@@ -155,10 +155,13 @@ jobs:
             if ((Get-FileHash out.txt).Hash -ne (Get-FileHash "tests\lang\$t.out").Hash) { throw "$t differs" }
             "ok $t"
           }
-          cmd /c "ddak tests\lib\qt.ddak > out.txt"
-          if ($LASTEXITCODE) { throw "qt" }
-          if ((Get-FileHash out.txt).Hash -ne (Get-FileHash tests\lib\qt.out).Hash) { Get-Content out.txt; throw "qt differs" }
-          $p = Start-Process -PassThru ddak examples\counter_gui.ddak
+          foreach ($t in 'qt', 'gui') {
+            cmd /c "ddak tests\lib\$t.ddak > out.txt"
+            if ($LASTEXITCODE) { throw $t }
+            if ((Get-FileHash out.txt).Hash -ne (Get-FileHash "tests\lib\$t.out").Hash) { Get-Content out.txt; throw "$t differs" }
+            "ok $t"
+          }
+          $p = Start-Process -PassThru ddak examples\updown.ddak
           Start-Sleep 6
           if ($p.HasExited) { throw "the window closed: $($p.ExitCode)" }
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing

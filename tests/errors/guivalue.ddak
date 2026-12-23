@@ -1,0 +1,2 @@
+// gui.button은(는) 값이 아니라
+import gui; int main() { bool b = gui.button("a"); }

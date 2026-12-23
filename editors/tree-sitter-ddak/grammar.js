@@ -21,6 +21,8 @@ module.exports = grammar({
   supertypes: $ => [$._expression, $._statement],
   inline: $ => [$._name, $._value],
   conflicts: $ => [
+    [$.qualified_type],
+    [$.qualified_type, $._plain_name],
     [$._plain_name, $.compound_literal],
     [$.qualified_type, $.qualified_identifier],
     [$.generic_type, $.qualified_identifier],
@@ -89,7 +91,7 @@ module.exports = grammar({
     _type_name: $ => choice($.primitive_type, $.auto, alias($.identifier, $.type_identifier), $.qualified_type, $.generic_type),
     auto: _ => 'auto',
     primitive_type: _ => prec.right(repeat1(choice(...PRIMITIVE))),
-    qualified_type: $ => seq(field('scope', alias($.identifier, $.namespace_identifier)), '::', field('name', choice(alias($.identifier, $.type_identifier), $.generic_type, $.qualified_type))),
+    qualified_type: $ => seq(field('scope', alias($.identifier, $.namespace_identifier)), choice('::', '.'), field('name', choice(alias($.identifier, $.type_identifier), $.generic_type, $.qualified_type))),
     generic_type: $ => seq(field('name', alias(choice(...GENERIC), $.type_identifier)), field('arguments', $.type_arguments)),
     type_arguments: $ => seq('<', commaSep($._type), '>'),
 
@@ -98,7 +100,7 @@ module.exports = grammar({
     _statement: $ => choice(
       $.block, $.empty_statement, $.attribute_statement, $.using_declaration, $.type_definition, $.switch_statement, $.if_statement, $.while_statement, $.do_statement,
       $.for_statement, $.range_for_statement, $.return_statement, $.break_statement, $.continue_statement, $.go_statement, $.select_statement,
-      $.input_statement, $.declaration, $.expression_statement),
+      $.input_statement, $.widget_statement, $.declaration, $.expression_statement),
     empty_statement: _ => ';',
     attribute_statement: $ => seq('[', '[', $.identifier, ']', ']', ';'),
     declaration: $ => seq(repeat(choice('watch', 'static')), $._variables, ';'),
@@ -110,6 +112,8 @@ module.exports = grammar({
     variable_declarator: $ => seq(repeat(choice('*', '&')), field('name', $._name),
       optional(choice(seq('=', field('value', $._value)), field('value', $.argument_list), field('value', $.initializer_list)))),
     expression_statement: $ => seq(choice($._expression, $.comma_expression), ';'),
+    // gui.window("title") { ... }   gui.row { ... }
+    widget_statement: $ => prec.dynamic(2, seq(field('widget', choice($.call_expression, $.field_expression)), field('body', $.block))),
     condition: $ => seq('(', optional(seq(optional($._simple), ';')), field('value', $._simple), ')'),
     _simple: $ => choice($._expression, $.comma_expression, alias($.inline_declaration, $.declaration)),
     inline_declaration: $ => $._variables,
@@ -160,7 +164,7 @@ module.exports = grammar({
     argument_list: $ => seq('(', trailing($._value), ')'),
     initializer_list: $ => seq('{', trailing($._value), '}'),
     subscript_expression: $ => prec(P.post, seq(field('value', $._expression), '[', field('index', choice($._expression, $.comma_expression)), ']')),
-    field_expression: $ => prec(P.post, seq(field('value', $._expression), choice('.', '->'), field('field', choice(alias($.identifier, $.field_identifier), alias(choice(...GENERIC, 'go', 'input'), $.field_identifier))))),
+    field_expression: $ => prec(P.post, seq(field('value', $._expression), choice('.', '->'), field('field', choice($.qualified_identifier, alias($.identifier, $.field_identifier), alias(choice(...GENERIC, 'go', 'input', 'select'), $.field_identifier))))),
     update_expression: $ => prec(P.post, seq($._expression, choice('++', '--'))),
     unary_expression: $ => prec(P.unary, seq(field('operator', choice('!', 'not', '-', '+', '~', 'compl', '*', '&', '++', '--', '<-')), field('argument', $._expression))),
     binary_expression: $ => choice(

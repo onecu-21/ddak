@@ -1,0 +1,39 @@
+import gui; import time;
+struct Player { string name; int score = 0; };
+void part(string name, int& score) {
+    gui.row { gui.label(name + to_string(score)); gui.button("+" + name) { score++; } }
+}
+int main() {
+    int guess = 0; double d = 1.5; number n = 0; string msg = "wait", name; bool on = false, sub = false; int pick = 0; string color = "b"; int runs = 0, ticks = 0;
+    vector<Player> ps = {Player{"a"}, Player{"b"}};
+    go [&] {
+        time.sleep(400);
+        gui::__type(0, "4"); gui::__press("Check"); time.sleep(200); cout << msg << guess << endl;
+        gui::__type(0, "50"); gui::__type(1, "2.5"); gui::__type(2, "kim\n"); gui::__press("Check"); time.sleep(200); cout << msg << guess << " " << d << " " << name << endl;
+        gui::__press("+b"); gui::__press("+b"); gui::__press("+a"); gui::__press("2"); gui::__press("agree"); time.sleep(200);
+        cout << ps << pick << on << endl;
+        gui::__press("open"); time.sleep(200); gui::__press("inner"); time.sleep(200); cout << msg << endl;
+        msg = "done"; time.sleep(200); gui::__press("quit");
+    }();
+    gui.window("test " + msg, 300, 200).background("white") {
+        runs++;
+        gui.label(msg).color("red").size(20).bold().align("center");
+        gui.input(guess, "숫자").width(100);
+        gui.button("Check") {
+            if (guess < 10) { msg = "Up"; return; }
+            msg = "Correct";
+        }
+        gui.input(d);
+        gui.input(name) { msg = "hi " + name; }
+        gui.grid(2) { for (auto& p : ps) part(p.name, p.score); if (ps.empty()) gui.label("none"); }
+        gui.row { for (int i = 1; i <= 3; i++) gui.button(to_string(i)) { pick = i; } }
+        gui.checkbox("agree", on);
+        if (on) gui.select({"a", "b"}, color);
+        gui.slider(pick, 0, 10); gui.progress(pick * 10); gui.line(); gui.space();
+        gui.button("open") { gui.window("sub") { gui.label(n); gui.button("inner") { msg = "from inner"; gui.close(); } } }
+        gui.timer(5) { ticks++; }
+        gui.key("Space") { msg = "space"; }
+        gui.button("quit") { gui.close(); }
+    }
+    cout << "closed " << msg << " " << (ticks > 5) << (runs > 10) << endl;
+}

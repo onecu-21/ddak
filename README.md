@@ -8,7 +8,7 @@ import http;
 int main() {
     channel<int> ch;
     vector<string> urls = {"https://example.com", "https://example.org"};
-    for (auto u : urls) go [=] { ch <- http::get(u).status; }();
+    for (auto u : urls) go [=] { ch <- http.get(u).status; }();
     for (auto u : urls) cout << <-ch << endl;
 }
 ```
@@ -16,11 +16,36 @@ int main() {
 에러는 값으로 받는다. 받지 않으면 줄 번호와 함께 멈춘다.
 
 ```cpp
-auto [text, err] = os::read("a.txt");
+auto [text, err] = os.read("a.txt");
 if (err) cout << err << endl;
 ```
 
 자료구조, 생성자, 연산자 오버로딩, `switch`, 숫자 타입은 C++과 같다. 크기 제한이 없는 정수 `bigint`와, 정수와 실수를 오가는 `number`도 있다. 수학 함수는 `import math;`. 예제는 [examples/dijkstra.ddak](examples/dijkstra.ddak).
+
+내 파일도 모듈이 된다. `ddak add calc.ddak`(또는 폴더, GitHub의 `주인/저장소`)을 하고 나면 어디서든 `import calc;`로 쓴다.
+
+## GUI
+
+```cpp
+import gui;
+
+int main() {
+    int count = 0;
+
+    gui.window("카운터", 320, 160) {
+        gui.label(count).size(32).align("center");
+        gui.button("+1") { count++; }
+    }
+}
+```
+
+변수를 바꾸면 화면이 바뀐다. 다른 예제는 [examples/updown.ddak](examples/updown.ddak). Qt 방식 그대로 쓰려면 `import qt;`.
+
+## 객체지향인가요?
+
+아뇨, 객체지향을 제일 싫어하는 게 접니다.
+
+구조: `import example` 안의 함수 안의 함수
 
 ## 설치
 
@@ -31,7 +56,7 @@ if (err) cout << err << endl;
 curl -fsSL https://raw.githubusercontent.com/onecu-21/ddak/main/install.sh | sh
 ```
 
-실행에는 다른 것이 필요 없다. `ddak build`와 C/C++ `import`에는 C++ 컴파일러가 있어야 한다. Windows에는 아직 C/C++ `import`, `gui`, `webview`가 없다.
+실행에는 다른 것이 필요 없다. `ddak build`와 C/C++ `import`에는 C++ 컴파일러가 있어야 한다. Windows에는 아직 C/C++ `import`, `webview`가 없다.
 
 ## 빌드
 
@@ -66,7 +91,7 @@ Zed: 명령 팔레트에서 `zed: install dev extension`을 고르고 이 저장
 | `src/llvm.cpp` | 바이트코드 → LLVM (JIT, AOT) |
 | `src/builtins.cpp`, `modules.cpp`, `net.cpp`, `bigint.cpp`, `number.cpp` | 내장 함수, 모듈, 숫자 타입 |
 | `src/port.cpp` | Linux, macOS, Windows의 차이 |
-| `src/ffi.cpp`, `qt.cpp`, `webview.cpp` | 필요할 때만 불러오는 플러그인 |
+| `src/ffi.cpp`, `qt.cpp`, `gui.cpp`, `webview.cpp` | 필요할 때만 불러오는 플러그인 |
 
 macOS와 Windows에서 빌드하는 방법은 [.github/workflows/build.yml](.github/workflows/build.yml)에 있다.
 

@@ -2,7 +2,7 @@ import os;
 
 // 실패할 수 있는 함수는 pair<값, error>를 반환. 값이나 에러 중 하나만 return하면 됨
 pair<int, error> read_port(string path) {
-    auto [text, err] = os::read(path);
+    auto [text, err] = os.read(path);
     if (err) return error("설정을 못 읽음: " + err.what());
     auto [port, err] = stoi(text);
     if (err) return err;

@@ -1,6 +1,6 @@
 id = "ddak"
 name = "Ddak"
-version = "0.1.0"
+version = "0.2.0"
 schema_version = 1
 authors = ["onecu-21"]
 description = "Ddak (딸깍) language support: highlighting, outline, snippets, and run buttons"

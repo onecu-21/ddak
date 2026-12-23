@@ -1,0 +1,2 @@
+// 'nothere'라는 모듈이 없습니다
+import nothere; int main() { }

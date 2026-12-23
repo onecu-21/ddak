@@ -1,0 +1,14 @@
+import shapes; import shapes as s; import os; import json as j; import math;
+string upper(string os) { return os.upper(); }
+struct T { string time = "t"; int len() { return time.size(); } };
+j.Value same(j.Value v) { return v; }
+int main() {
+    shapes.Box b = shapes.make(3, 4);
+    vector<s.Box> v = {b, s.make(1, 2)};
+    cout << v << (shapes.kind(b) == shapes.Kind::Big) << shapes::make(2, 2).area() << endl;
+    auto [text, err] = os.read("/없는/파일");
+    if (err) cout << err << endl;
+    j.Value x = j.parse("{\"a\": 1}");
+    string math = "variable";  // hides the module
+    cout << j.dump(same(x)) << math.size() << upper("q") << T{}.len() << endl;
+}

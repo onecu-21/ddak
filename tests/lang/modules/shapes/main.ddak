@@ -1,0 +1,5 @@
+// found by import, without a path
+struct Box { int w = 1, h = 1; int area() { return w * h; } };
+enum class Kind { Small, Big };
+Box make(int w, int h) { Box b; b.w = w; b.h = h; return b; }
+Kind kind(Box b) { return b.area() > 10 ? Kind::Big : Kind::Small; }

@@ -1,0 +1,19 @@
+import gui;
+import random;
+
+int main() {
+    int answer = random.range(1, 100);
+    int guess = 0;
+    string msg = "Waiting for input";
+
+    gui.window("UpdownGame", 320, 180) {
+        gui.label("Range is 1~100");
+        gui.label(msg).size(20).bold();
+        gui.input(guess, "Write Number");
+        gui.button("Check") {
+            if (guess > answer) msg = "Down";
+            else if (guess < answer) msg = "Up";
+            else msg = "Correct!";
+        }
+    }
+}

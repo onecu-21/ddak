@@ -1,28 +1,28 @@
 import json; import os; import time; import regex; import random; import crypto; import sqlite;
 struct User { string name; int age; vector<string> tags; };
 int main() {
-    auto d = json::parse("{\"name\":\"\\uac00\\n\",\"n\":[1,2.5,null,true],\"o\":{\"k\":-3}}");
+    auto d = json.parse("{\"name\":\"\\uac00\\n\",\"n\":[1,2.5,null,true],\"o\":{\"k\":-3}}");
     cout << d["name"] << d["n"][1] << " " << d["o"]["k"] << " " << d["none"] << " " << d["n"].size() << " " << d << endl;
     int k = d["o"]["k"]; string s = d["name"]; cout << k + 1 << s.size() << (d["n"][0] == 1) << (d["o"]["k"] < 0) << endl;
-    User u = json::parse("{\"name\":\"kim\",\"age\":3,\"tags\":[\"a\"]}"); cout << u << " " << json::dump(u) << endl;
+    User u = json.parse("{\"name\":\"kim\",\"age\":3,\"tags\":[\"a\"]}"); cout << u << " " << json.dump(u) << endl;
     d["new"] = u; d["n"][0] = "x"; d["n"].push_back(9); cout << d.dump() << endl;
-    json::Value j = {{"a", 1}, {"b", {1, 2}}}; cout << j.keys() << j.contains("b") << j["b"].size() << endl;
-    cout << json::dump(j, 2) << endl;
+    json.Value j = {{"a", 1}, {"b", {1, 2}}}; cout << j.keys() << j.contains("b") << j["b"].size() << endl;
+    cout << json.dump(j, 2) << endl;
     for (auto x : j["b"]) cout << x << ";"; cout << endl;
-    string dir = "/tmp/ddak-test-" + crypto::random_hex(6); os::mkdir(dir + "/sub");
-    os::write(dir + "/a.txt", "one\n"); os::append(dir + "/a.txt", "둘"); os::copy(dir + "/a.txt", dir + "/b.txt");
-    cout << os::read(dir + "/b.txt") << os::size(dir + "/a.txt") << os::list(dir) << os::is_dir(dir + "/sub") << os::exists(dir + "/zz") << endl;
-    bool win = os::platform() == "windows";  // the commands go to cmd.exe there
-    auto r = os::run("echo hi&& exit 3"); cout << r.out.trim() << endl << r.code << os::env("NOPE_X").empty() << (os::cpu_count() > 0) << endl;
-    os::run(win ? "rmdir /s /q " + dir.replace("/", "\\") : "rm -r " + dir); cout << os::exists(dir) << endl;
-    channel<string> c; int t0 = time::now_ms();
-    for (int i = 3; i > 0; i--) go [=] { time::sleep(i * 40); c <- to_string(i); }();
-    cout << <-c << <-c << <-c; int el = time::now_ms() - t0; cout << " " << (el >= 115 && el < 400) << " " << time::format(0, "%Y").size() << endl;
-    cout << regex::match("ab12", "[a-z]+[0-9]+") << regex::find_all("a1b22", "[0-9]+") << regex::search("k=v", "(.)=(.)") << regex::replace("a-b", "-", "+") << endl;
-    random::seed(1); int x = random::range(1, 6); double f = random::real(); cout << (x >= 1 && x <= 6 && f >= 0 && f < 1) << endl;
-    cout << crypto::sha256("abc").substr(0, 8) << crypto::md5("abc").substr(0, 8) << crypto::hmac_sha256("k", "abc").size() << crypto::base64_encode("hi!?") << crypto::base64_decode("aGkhPw==") << endl;
-    sqlite::Db db(":memory:"); db.exec("create table t(id integer, name text)");
+    string dir = "/tmp/ddak-test-" + crypto.random_hex(6); os.mkdir(dir + "/sub");
+    os.write(dir + "/a.txt", "one\n"); os.append(dir + "/a.txt", "둘"); os.copy(dir + "/a.txt", dir + "/b.txt");
+    cout << os.read(dir + "/b.txt") << os.size(dir + "/a.txt") << os.list(dir) << os.is_dir(dir + "/sub") << os.exists(dir + "/zz") << endl;
+    bool win = os.platform() == "windows";  // the commands go to cmd.exe there
+    auto r = os.run("echo hi&& exit 3"); cout << r.out.trim() << endl << r.code << os.env("NOPE_X").empty() << (os.cpu_count() > 0) << endl;
+    os.run(win ? "rmdir /s /q " + dir.replace("/", "\\") : "rm -r " + dir); cout << os.exists(dir) << endl;
+    channel<string> c; int t0 = time.now_ms();
+    for (int i = 3; i > 0; i--) go [=] { time.sleep(i * 40); c <- to_string(i); }();
+    cout << <-c << <-c << <-c; int el = time.now_ms() - t0; cout << " " << (el >= 115 && el < 400) << " " << time.format(0, "%Y").size() << endl;
+    cout << regex.match("ab12", "[a-z]+[0-9]+") << regex.find_all("a1b22", "[0-9]+") << regex.search("k=v", "(.)=(.)") << regex.replace("a-b", "-", "+") << endl;
+    random.seed(1); int x = random.range(1, 6); double f = random.real(); cout << (x >= 1 && x <= 6 && f >= 0 && f < 1) << endl;
+    cout << crypto.sha256("abc").substr(0, 8) << crypto.md5("abc").substr(0, 8) << crypto.hmac_sha256("k", "abc").size() << crypto.base64_encode("hi!?") << crypto.base64_decode("aGkhPw==") << endl;
+    sqlite.Db db(":memory:"); db.exec("create table t(id integer, name text)");
     db.query("insert into t values (?, ?)", {"1", "kim"}); db.query("insert into t values (2, ?)", {"o'neil"});
     for (auto row : db.query("select * from t order by id")) cout << row["id"] << row["name"] << " "; cout << endl;
-    cout << os::args().size() << endl;
+    cout << os.args().size() << endl;
 }

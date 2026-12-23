@@ -1,5 +1,6 @@
 #include "compiler.h"
 #include "backend.h"
+#include "packages.h"
 #include "port.h"
 #include <cstring>
 #include <iostream>
@@ -28,12 +29,15 @@ static void usage() {
                  "ddak --rewind 파일.ddak           에러가 나면 시간 되감기 디버깅\n"
                  "ddak --no-jit 파일.ddak           VM으로만 실행\n"
                  "ddak --check 파일.ddak            검사만 하기\n"
+                 "ddak add 파일|폴더|주인/저장소      import로 쓸 모듈 추가 (--here: 이 폴더에서만)\n"
+                 "ddak list, ddak remove 이름      추가한 모듈 보기, 지우기\n"
                  "ddak --version                    버전\n";
 }
 int main(int argc, char** argv) {
     GC_set_all_interior_pointers(1);
     GC_INIT();
     initConsole();
+    if (argc > 1) if (std::string a = argv[1]; a == "add" || a == "remove" || a == "list") return moduleCommand({argv + 1, argv + argc});
     bool jit = true, rewind = false, check = false, build = false, examples = false;
     std::string file, out;
     int i = 1;
@@ -60,7 +64,7 @@ int main(int argc, char** argv) {
     gArgs.push_back(file);
     for (; i < argc; i++) gArgs.push_back(argv[i]);
     Compiled c;
-    try { c = compileFile(file, rewind); }
+    try { c = compileFile(file, rewind, check); }
     catch (CompileError& e) { report(e); return 1; }
     if (check) return 0;
     if (build) {

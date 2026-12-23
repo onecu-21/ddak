@@ -176,6 +176,10 @@
       {
         "type": "while_statement",
         "named": true
+      },
+      {
+        "type": "widget_statement",
+        "named": true
       }
     ]
   },
@@ -1072,6 +1076,10 @@
         "types": [
           {
             "type": "field_identifier",
+            "named": true
+          },
+          {
+            "type": "qualified_identifier",
             "named": true
           }
         ]
@@ -2337,6 +2345,36 @@
         "types": [
           {
             "type": "condition",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "widget_statement",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "block",
+            "named": true
+          }
+        ]
+      },
+      "widget": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "field_expression",
             "named": true
           }
         ]

@@ -28,6 +28,11 @@
   name: (_) @name
   parameters: (parameter_list "(" @context ")" @context)) @item
 
+(widget_statement
+  widget: (call_expression
+    function: (field_expression field: (_) @context)
+    arguments: (argument_list . (string_literal) @name))) @item
+
 (field_declaration
   type: (_) @context
   (variable_declarator name: (_) @name) @item)

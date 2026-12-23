@@ -1559,8 +1559,17 @@
           }
         },
         {
-          "type": "STRING",
-          "value": "::"
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "::"
+            },
+            {
+              "type": "STRING",
+              "value": "."
+            }
+          ]
         },
         {
           "type": "FIELD",
@@ -1809,6 +1818,10 @@
         {
           "type": "SYMBOL",
           "name": "input_statement"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "widget_statement"
         },
         {
           "type": "SYMBOL",
@@ -2096,6 +2109,40 @@
           "value": ";"
         }
       ]
+    },
+    "widget_statement": {
+      "type": "PREC_DYNAMIC",
+      "value": 2,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "widget",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "call_expression"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "field_expression"
+                }
+              ]
+            }
+          },
+          {
+            "type": "FIELD",
+            "name": "body",
+            "content": {
+              "type": "SYMBOL",
+              "name": "block"
+            }
+          }
+        ]
+      }
     },
     "condition": {
       "type": "SEQ",
@@ -3730,6 +3777,10 @@
               "type": "CHOICE",
               "members": [
                 {
+                  "type": "SYMBOL",
+                  "name": "qualified_identifier"
+                },
+                {
                   "type": "ALIAS",
                   "content": {
                     "type": "SYMBOL",
@@ -3806,6 +3857,10 @@
                       {
                         "type": "STRING",
                         "value": "input"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "select"
                       }
                     ]
                   },
@@ -5048,6 +5103,13 @@
     }
   ],
   "conflicts": [
+    [
+      "qualified_type"
+    ],
+    [
+      "qualified_type",
+      "_plain_name"
+    ],
     [
       "_plain_name",
       "compound_literal"

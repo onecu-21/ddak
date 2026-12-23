@@ -279,6 +279,7 @@ void onMainStack(const std::function<void()>& f);  // for libraries that check t
 void yieldNow();
 void sleepMs(double ms);
 void waitFd(int fd, bool write);          // park until ready
+int64_t schedTurns();  // how often a goroutine got to run
 Goroutine* currentG();
 void park();                              // someone must call ready()
 void ready(Goroutine* g);
