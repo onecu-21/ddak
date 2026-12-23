@@ -1,0 +1,13 @@
+id = "ddak"
+name = "Ddak"
+version = "0.1.0"
+schema_version = 1
+authors = ["onecu-21"]
+description = "Ddak (딸깍) language support: highlighting, outline, snippets, and run buttons"
+repository = "https://github.com/onecu-21/ddak"
+snippets = ["./snippets/ddak.json"]
+
+[grammars.ddak]
+repository = "https://github.com/onecu-21/ddak"
+rev = "5ec68ac0778db4a1a4ff989b77c0fc4d8dadd230"
+path = "editors/tree-sitter-ddak"

@@ -52,6 +52,10 @@ build/ddak --rewind main.ddak   # 에러가 나면 시간 되감기
 tests/run.sh vm                 # 테스트: vm, jit, aot
 ```
 
+## 에디터
+
+Zed: 명령 팔레트에서 `zed: install dev extension`을 고르고 이 저장소의 `editors/zed` 폴더를 연다. 색, 개요, 자동 들여쓰기, snippet이 되고, `main` 옆의 실행 버튼은 PATH의 `ddak`을 쓴다. 문법은 `editors/tree-sitter-ddak`에 있다.
+
 ## 구조
 
 | 파일 | 역할 |

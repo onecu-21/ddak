@@ -1,0 +1,6 @@
+[
+  { "label": "ddak: 실행 $ZED_FILENAME", "command": "ddak", "args": ["$ZED_FILE"], "cwd": "$ZED_DIRNAME", "tags": ["ddak-main"] },
+  { "label": "ddak: 네이티브로 빌드 $ZED_FILENAME", "command": "ddak", "args": ["build", "$ZED_FILE"], "cwd": "$ZED_DIRNAME", "tags": ["ddak-main"] },
+  { "label": "ddak: 시간 되감기로 실행 $ZED_FILENAME", "command": "ddak", "args": ["--rewind", "$ZED_FILE"], "cwd": "$ZED_DIRNAME", "tags": ["ddak-main"] },
+  { "label": "ddak: 검사만 $ZED_FILENAME", "command": "ddak", "args": ["--check", "$ZED_FILE"], "cwd": "$ZED_DIRNAME" }
+]
