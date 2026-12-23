@@ -19,19 +19,9 @@ jobs:
             mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-sqlite3
       - run: cmake -S . -B build -G Ninja -DDDAK_LLVM_VERSION= -DCMAKE_CXX_FLAGS=-g1 >/dev/null && ninja -C build | tail -3
       - run: |
-          for a in --version "--check examples/hello.ddak" "--no-jit examples/hello.ddak" "--no-jit tests/lang/go.ddak" "examples/hello.ddak" "tests/lang/stress.ddak"; do
+          set +e
+          for a in "--check examples/hello.ddak" "--no-jit examples/hello.ddak" "--no-jit tests/lang/go.ddak" "examples/hello.ddak" "tests/lang/stress.ddak"; do
             echo "=== $a"; build/ddak $a | tail -3; echo "rc ${PIPESTATUS[0]}"
             [ ${PIPESTATUS[0]} = 0 ] || true
             timeout 100 gdb -batch -ex run -ex 'bt 25' -ex 'info registers rip rsp' -ex 'x/3i $pc' --args build/ddak.exe $a 2>&1 | grep -v 'New Thread' | tail -40 | cut -c1-250
           done
-  d:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          sudo apt-get update >/dev/null; sudo apt-get install -y gdb cmake ninja-build g++ clang-19 llvm-19-dev libclang-19-dev libgc-dev libgmp-dev libcurl4-openssl-dev libssl-dev libsqlite3-dev >/dev/null
-          cmake -S . -B build -G Ninja -DLLVM_DIR=/usr/lib/llvm-19/lib/cmake/llvm >/dev/null && ninja -C build >/dev/null
-      - run: |
-          gdb -batch -ex 'handle SIGPWR SIGXCPU nostop noprint' -ex run -ex 'bt 40' -ex 'p $sp' -ex 'x/3i $pc' -ex 'p $_siginfo._sifields._sigfault.si_addr' --args build/ddak --no-jit tests/lang/cpp.ddak 2>&1 | grep -v 'Thread' | cut -c1-300
-          cd tests/lang; for n in $(seq 9 34); do :; done
-          for h in "sqlite3.h\" link \"sqlite3" "native/shape.hpp"; do echo "import \"$h\"; int main() { cout << 1 << endl; }" > x.ddak; cat x.ddak; ../../build/ddak x.ddak || echo "bad $h"; done
