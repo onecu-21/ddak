@@ -84,7 +84,10 @@
             # Native programs write their progress to stderr, which 5.1 would take for an error
             function Invoke-Bash($cmd) {
                 $ErrorActionPreference = 'Continue'
-                & $bash -lc $cmd 2>&1 | ForEach-Object { Write-Host "$_" }
+                # From a file, because 5.1 drops the quotes inside an argument
+                $sh = Join-Path $tmp 'step.sh'
+                [IO.File]::WriteAllText($sh, "$cmd`n")
+                & $bash -l $sh.Replace('\', '/') 2>&1 | ForEach-Object { Write-Host "$_" }
                 if ($LASTEXITCODE) { throw "빌드에 실패했습니다: $cmd" }
             }
             Invoke-Bash 'true'
