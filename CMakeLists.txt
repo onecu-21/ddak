@@ -11,6 +11,7 @@ set(DDAK_LLVM_VERSION 19.1 CACHE STRING "LLVM to build with; the C++ interop nee
 find_package(LLVM ${DDAK_LLVM_VERSION} REQUIRED CONFIG)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(DEPS REQUIRED IMPORTED_TARGET bdw-gc gmp libcrypto)
+include_directories(SYSTEM ${DEPS_INCLUDE_DIRS})
 find_package(CURL REQUIRED)
 find_package(SQLite3 REQUIRED)
 if(TARGET LLVM)
