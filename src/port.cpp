@@ -80,6 +80,12 @@ int runCommand(const std::vector<std::string>& argv) {
 void setEnv(const std::string& n, const std::string& v) { _putenv_s(n.c_str(), v.c_str()); }
 struct tm localTime(time_t t) { struct tm r{}; localtime_s(&r, &t); return r; }
 void initConsole() {
+    // A program with windows has no console of its own. Started from one, it writes there.
+    if (!GetStdHandle(STD_OUTPUT_HANDLE) && AttachConsole(ATTACH_PARENT_PROCESS)) {
+        int in = _open("CONIN$", _O_RDWR), out = _open("CONOUT$", _O_RDWR);
+        if (in >= 0) _dup2(in, 0);
+        if (out >= 0) { _dup2(out, 1); _dup2(out, 2); }
+    }
     for (int fd = 0; fd < 3; fd++) _setmode(fd, _O_BINARY);
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);

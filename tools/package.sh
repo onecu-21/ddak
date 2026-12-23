@@ -35,6 +35,16 @@ macos)
 windows)
   cp "$B/ddak.exe" "$D/bin/"
   ldd "$B/ddak.exe" | awk '$3 ~ /^\/ucrt64\// {print $3}' | sort -u | xargs -I{} cp {} "$D/bin/"
+  if [ -f "$B/libddak_gui.dll" ]; then
+    cp "$B/libddak_gui.dll" "$B/libddakgui.a" "$D/lib/ddak/"
+    for f in platforms/qwindows styles/qmodernwindowsstyle imageformats/qjpeg imageformats/qgif imageformats/qico; do
+      p=$MINGW_PREFIX/share/qt6/plugins/$f.dll
+      if [ -f "$p" ]; then mkdir -p "$D/lib/ddak/qt/${f%/*}"; cp "$p" "$D/lib/ddak/qt/${f%/*}/"; fi
+    done
+    [ -f "$D/lib/ddak/qt/platforms/qwindows.dll" ]
+    PATH="$PWD/$D/bin:$PATH" ldd "$D"/lib/ddak/*.dll "$D"/lib/ddak/qt/*/*.dll | awk '$3 ~ /^\/ucrt64\// {print $3}' | sort -u | xargs -I{} cp {} "$D/bin/"
+    strip "$D/lib/ddak/libddak_gui.dll"
+  fi
   strip "$D/bin/ddak.exe"
   (cd dist && zip -qr "$NAME.zip" "$NAME");;
 esac

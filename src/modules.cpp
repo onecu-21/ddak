@@ -234,10 +234,12 @@ const char* modulePrelude(const std::string& n) {
 void loadPlugin(const std::string& m) {
     if (m != "gui" && m != "webview") return;
 #ifdef _WIN32
-    fprintf(stderr, "Windows에서는 %s 모듈이 아직 안 됩니다\n", m.c_str());
-    _exit(1);
-#endif
+    if (m == "webview") { fprintf(stderr, "Windows에서는 webview 모듈이 아직 안 됩니다\n"); _exit(1); }
+    if (findNative("gui::message")) return;  // linked in by `ddak build`
+    std::string f = "libddak_" + m + ".dll", err;
+#else
     std::string f = "libddak_" + m + ".so", err;
+#endif
     fs::path exe = exePath().parent_path();
     for (fs::path p : {exe / f, exe / "../lib/ddak" / f, fs::path(f)}) {
         if (openLib(p.string())) return;

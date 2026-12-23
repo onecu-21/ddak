@@ -57,8 +57,9 @@ jobs:
       run:
         shell: msys2 {0}
     env:
-      # Not on Windows yet: gui, webview, C/C++ interop
-      SKIP: webview|gui|cpp|lang/error
+      # Not on Windows yet: webview, C/C++ interop
+      SKIP: webview|cpp|lang/error
+      QT_QPA_PLATFORM: windows  # real windows, on the desktop of the runner
     steps:
       - run: git config --global core.autocrlf false
         shell: bash
@@ -71,7 +72,7 @@ jobs:
             zip diffutils
             mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-llvm mingw-w64-ucrt-x86_64-gc mingw-w64-ucrt-x86_64-gmp mingw-w64-ucrt-x86_64-curl
-            mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-sqlite3
+            mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-sqlite3 mingw-w64-ucrt-x86_64-qt6-base
       - run: cmake -S . -B build -G Ninja -DDDAK_LLVM_VERSION= && ninja -k 0 -C build
       - { name: test vm, run: tests/run.sh vm }
       - { name: test jit, if: "!cancelled()", run: tests/run.sh jit }
@@ -154,6 +155,21 @@ jobs:
             if ((Get-FileHash out.txt).Hash -ne (Get-FileHash "tests\lang\$t.out").Hash) { throw "$t differs" }
             "ok $t"
           }
+          cmd /c "ddak tests\lib\gui.ddak > out.txt"
+          if ($LASTEXITCODE) { throw "gui" }
+          if ((Get-FileHash out.txt).Hash -ne (Get-FileHash tests\lib\gui.out).Hash) { Get-Content out.txt; throw "gui differs" }
+          $p = Start-Process -PassThru ddak examples\counter_gui.ddak
+          Start-Sleep 6
+          if ($p.HasExited) { throw "the window closed: $($p.ExitCode)" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = New-Object Drawing.Bitmap $b.Width, $b.Height
+          [Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
+          $i.Save("$PWD\screen.png")
+          Stop-Process $p
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with: { name: screen-windows, path: screen.png, if-no-files-found: ignore }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -167,7 +183,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { path: dist, merge-multiple: true }
+        with: { path: dist, pattern: "ddak-*", merge-multiple: true }
       - run: |
           cd dist && sha256sum * > SHA256SUMS && ls -l && cd ..
           gh release create "$GITHUB_REF_NAME" dist/* --title "Ddak ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md

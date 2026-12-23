@@ -4,6 +4,8 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDir>
+#include <QFileInfo>
 #include <QGridLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -16,6 +18,10 @@
 #include <QPushButton>
 #include <QSlider>
 #include <QTimer>
+#ifdef _WIN32
+#include <windows.h>
+#undef TEXT
+#endif
 
 static QApplication* app() {
     static int argc = 1;
@@ -24,6 +30,14 @@ static QApplication* app() {
     static QApplication* a = nullptr;
     if (!a) {
         setlocale(LC_NUMERIC, "C");
+#ifdef _WIN32
+        // Next to the Qt of a downloaded ddak, also for programs made by `ddak build`
+        wchar_t p[32768];
+        if (DWORD n = GetModuleFileNameW(GetModuleHandleW(L"Qt6Core.dll"), p, 32768)) {
+            QDir d = QFileInfo(QString::fromWCharArray(p, (int)n)).dir();
+            if (d.cd("../lib/ddak/qt")) QCoreApplication::addLibraryPath(d.absolutePath());
+        }
+#endif
         a = new QApplication(argc, argv);
         a->setQuitOnLastWindowClosed(true);
         setlocale(LC_NUMERIC, "C");  // Qt switches to the user's locale, which would change number formats
