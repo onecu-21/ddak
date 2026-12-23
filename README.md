@@ -22,12 +22,23 @@ if (err) cout << err << endl;
 
 자료구조, 생성자, 연산자 오버로딩, `switch`, 숫자 타입은 C++과 같다. 크기 제한이 없는 정수 `bigint`와, 정수와 실수를 오가는 `number`도 있다. 수학 함수는 `import math;`. 예제는 [examples/dijkstra.ddak](examples/dijkstra.ddak).
 
+## 설치
+
+- **Windows** (10 1903 이상, x64): [릴리스](https://github.com/onecu-21/ddak/releases/latest)에서 `ddak-windows-x64-setup.exe`를 받아 실행
+- **Linux** (x64, arm64, glibc 2.39 이상), **macOS** (15 이상, Apple Silicon):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/onecu-21/ddak/main/install.sh | sh
+```
+
+실행에는 다른 것이 필요 없다. `ddak build`와 C/C++ `import`에는 C++ 컴파일러가 있어야 한다. Windows에는 아직 C/C++ `import`, `gui`, `webview`가 없고, macOS에는 `webview`가 없다.
+
 ## 빌드
 
 Debian 13 기준:
 
 ```bash
-sudo apt install cmake ninja-build clang-19 llvm-19-dev libclang-19-dev libgc-dev libgmp-dev \
+sudo apt install cmake ninja-build pkgconf clang-19 llvm-19-dev libclang-19-dev libgc-dev libgmp-dev \
     libcurl4-openssl-dev libssl-dev libsqlite3-dev qt6-base-dev libwebkit2gtk-4.1-dev
 cmake -S . -B build -G Ninja && ninja -C build
 ```
@@ -49,7 +60,10 @@ tests/run.sh vm                 # 테스트: vm, jit, aot
 | `src/compiler.cpp` | 타입 검사, 바이트코드 생성 |
 | `src/vm.cpp`, `sched.cpp`, `runtime.cpp` | VM, goroutine, 객체 |
 | `src/llvm.cpp` | 바이트코드 → LLVM (JIT, AOT) |
-| `src/builtins.cpp`, `modules.cpp`, `net.cpp` | 내장 함수와 모듈 |
+| `src/builtins.cpp`, `modules.cpp`, `net.cpp`, `bigint.cpp`, `number.cpp` | 내장 함수, 모듈, 숫자 타입 |
+| `src/port.cpp` | Linux, macOS, Windows의 차이 |
 | `src/ffi.cpp`, `gui.cpp`, `webview.cpp` | 필요할 때만 불러오는 플러그인 |
+
+macOS와 Windows에서 빌드하는 방법은 [.github/workflows/build.yml](.github/workflows/build.yml)에 있다.
 
 라이선스: GPLv3
