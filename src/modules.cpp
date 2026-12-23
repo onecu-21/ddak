@@ -303,16 +303,58 @@ const int OK = 0;
     return s;
 }
 
+
+// np and sycl have the same functions, so that `import sycl as np;` moves a program to the GPU.
+static std::string arrayPrelude(bool gpu) {
+    std::string s = gpu ? "import np;\n" : "";
+    s += "enum DType { default_type, float32, float64, int32, int64, bool8 };\nnative Array {\n"
+         "    vector<int> shape; int ndim; long long size; string dtype; Array T;\n"
+         "    Array reshape(int n); Array reshape__2(int n, int m); Array reshape__3(int n, int m, int k); Array reshape__4(vector<int> shape);\n"
+         "    Array transpose(); Array transpose__2(vector<int> axes); Array flatten(); Array squeeze(); Array copy(); Array astype(DType t);\n"
+         "    Array dot(Array b); void fill(Array v); double item(); vector<double> to_vector(); string to_string();\n";
+    s += gpu ? "    np::Array get();\n" : "    Array get();\n";
+    std::string f;
+    for (std::string n : {"sum", "prod", "max", "min", "any", "all", "argmax", "argmin", "mean", "var", "std"}) {
+        s += "    Array " + n + "(); Array " + n + "__2(int axis);\n";
+        f += "Array " + n + "(Array a); Array " + n + "__2(Array a, int axis);\n";
+    }
+    s += "};\n" + f;
+    for (std::string o : {"+", "-", "*", "/", "%", "&", "|", "^", "==", "!=", "<", "<=", ">", ">="}) s += "Array operator" + o + "(Array a, Array b);\n";
+    for (std::string n : {"abs", "sign", "square", "floor", "ceil", "round", "trunc", "isnan", "isinf", "isfinite", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
+                          "asinh", "acosh", "atanh", "exp", "exp2", "expm1", "log", "log2", "log10", "log1p", "sqrt", "cbrt", "erf", "zeros_like", "ones_like", "norm", "det", "inv", "sort", "argsort", "cumsum", "unique"})
+        s += "Array " + n + "(Array a);\n";
+    for (std::string n : {"pow", "maximum", "minimum", "atan2", "hypot", "matmul", "dot", "solve"}) s += "Array " + n + "(Array a, Array b);\n";
+    for (std::string n : {"zeros", "ones", "rand", "randn"}) s += "Array " + n + "(int n, DType t); Array " + n + "__2(vector<int> shape, DType t);\n";
+    s += R"(
+Array array(Array values, DType t);
+Array full(int n, Array value, DType t); Array full__2(vector<int> shape, Array value, DType t);
+Array eye(int n, DType t);
+Array arange(Array from, Array to, Array step, DType t);
+Array linspace(double from, double to, int n);
+void seed(long long n);
+Array randint(long long low, long long high, int n); Array randint__2(long long low, long long high, vector<int> shape);
+Array transpose(Array a); Array transpose__2(Array a, vector<int> axes);
+Array where(Array condition, Array a, Array b);
+Array clip(Array a, Array low, Array high);
+Array concatenate(vector<Array> arrays, int axis);
+Array stack(vector<Array> arrays, int axis);
+)";
+    if (gpu) s += "vector<string> devices(); string device(); void use(string name); void sync();\n";
+    return s;
+}
+
 const char* modulePrelude(const std::string& n) {
     if (n == "curl") { static std::string c = curlPrelude(); return c.c_str(); }
+    if (n == "np") { static std::string c = arrayPrelude(false); return c.c_str(); }
+    if (n == "sycl") { static std::string c = arrayPrelude(true); return c.c_str(); }
     auto it = preludes().find(n);
     return it == preludes().end() ? nullptr : it->second.c_str();
 }
 
 void loadPlugin(const std::string& m) {
-    if (m != "gui" && m != "qt" && m != "webview") return;
+    if (m != "gui" && m != "qt" && m != "webview" && m != "sycl") return;
 #ifdef _WIN32
-    if (m == "webview") { fprintf(stderr, "Windows에서는 webview 모듈이 아직 안 됩니다\n"); _exit(1); }
+    if (m == "webview" || m == "sycl") { fprintf(stderr, "Windows에서는 %s 모듈이 아직 안 됩니다\n", m.c_str()); _exit(1); }
     if (findNative("qt::message")) return;  // linked in by `ddak build`
     std::string f = "libddak_" + (m == "gui" ? "qt" : m) + ".dll", err;
 #else

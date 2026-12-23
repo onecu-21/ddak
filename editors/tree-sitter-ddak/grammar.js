@@ -21,6 +21,8 @@ module.exports = grammar({
   supertypes: $ => [$._expression, $._statement],
   inline: $ => [$._name, $._value],
   conflicts: $ => [
+    [$.qualified_identifier],
+    [$.qualified_type, $._plain_name, $.qualified_identifier, $.static_cast_expression],
     [$.import_name, $._plain_name],
     [$.qualified_type],
     [$.qualified_type, $._plain_name],
@@ -166,7 +168,8 @@ module.exports = grammar({
     call_expression: $ => prec(P.post, seq(field('function', $._expression), field('arguments', $.argument_list))),
     argument_list: $ => seq('(', trailing($._value), ')'),
     initializer_list: $ => seq('{', trailing($._value), '}'),
-    subscript_expression: $ => prec(P.post, seq(field('value', $._expression), '[', field('index', choice($._expression, $.comma_expression)), ']')),
+    subscript_expression: $ => prec(P.post, seq(field('value', $._expression), '[', field('index', commaSep1(choice($._expression, $.slice))), ']')),
+    slice: $ => prec.right(choice(seq(optional($._expression), ':', optional($._expression), optional(seq(':', optional($._expression)))), seq(optional($._expression), '::', optional($._expression)))),
     field_expression: $ => prec(P.post, seq(field('value', $._expression), choice('.', '->'), field('field', choice($.qualified_identifier, alias($.identifier, $.field_identifier), alias(choice(...GENERIC, 'go', 'input', 'select'), $.field_identifier))))),
     update_expression: $ => prec(P.post, seq($._expression, choice('++', '--'))),
     unary_expression: $ => prec(P.unary, seq(field('operator', choice('!', 'not', '-', '+', '~', 'compl', '*', '&', '++', '--', '<-')), field('argument', $._expression))),

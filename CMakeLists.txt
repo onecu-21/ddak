@@ -24,7 +24,7 @@ else()
 endif()
 
 # Runtime: also linked into programs made by `ddak build`
-add_library(ddakrt STATIC src/port.cpp src/runtime.cpp src/bigint.cpp src/number.cpp src/sched.cpp src/vm.cpp src/builtins.cpp src/entry.cpp src/modules.cpp src/net.cpp)
+add_library(ddakrt STATIC src/port.cpp src/runtime.cpp src/bigint.cpp src/number.cpp src/sched.cpp src/vm.cpp src/builtins.cpp src/entry.cpp src/modules.cpp src/net.cpp src/np.cpp)
 target_link_libraries(ddakrt PRIVATE PkgConfig::DEPS CURL::libcurl SQLite::SQLite3 ${CMAKE_DL_LIBS})
 if(WIN32)
   add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
@@ -69,6 +69,30 @@ pkg_check_modules(WEBKIT IMPORTED_TARGET webkit2gtk-4.1)
 if(WEBKIT_FOUND)
   add_library(ddak_webview MODULE src/webview.cpp)
   target_link_libraries(ddak_webview PRIVATE PkgConfig::WEBKIT)
+endif()
+# The sycl module needs a SYCL compiler of its own: icpx of Intel oneAPI, or the clang++ of an intel/llvm nightly.
+# Only the nightly can also compile for NVIDIA GPUs, with DDAK_SYCL_TARGETS=spir64,nvptx64-nvidia-cuda and CUDA installed.
+find_program(DDAK_SYCL_COMPILER icpx HINTS /opt/intel/oneapi/compiler/latest/bin)
+set(DDAK_SYCL_TARGETS spir64 CACHE STRING "what the kernels of the sycl module are compiled for, separated by commas")
+if(DDAK_SYCL_COMPILER)
+  get_filename_component(SYCL_CXX "${DDAK_SYCL_COMPILER}" REALPATH BASE_DIR "${CMAKE_BINARY_DIR}")
+  get_filename_component(SYCL_LIB "${DDAK_SYCL_COMPILER}/../../lib" ABSOLUTE)
+  # The arithmetic of np, NaN included; icpx alone would take shortcuts
+  set(SYCL_FLAGS -ffp-contract=off)
+  if(SYCL_CXX MATCHES "icpx")
+    set(SYCL_FLAGS -fp-model=precise -static-intel)
+  endif()
+  if(DDAK_SYCL_TARGETS MATCHES "nvptx64")
+    find_path(DDAK_CUDA version.json HINTS /usr/local/cuda REQUIRED)
+    list(APPEND SYCL_FLAGS --cuda-path=${DDAK_CUDA})
+  endif()
+  pkg_get_variable(GC_INC bdw-gc includedir)
+  add_custom_command(OUTPUT libddak_sycl.so
+    COMMAND ${DDAK_SYCL_COMPILER} -std=c++20 -O3 -DNDEBUG -fsycl -fsycl-targets=${DDAK_SYCL_TARGETS} -fsycl-device-code-split=per_kernel ${SYCL_FLAGS}
+      -fPIC -shared -Wno-unused-parameter -I${GC_INC} ${CMAKE_SOURCE_DIR}/src/sycl.cpp -o libddak_sycl.so -Wl,-rpath,${SYCL_LIB}
+    DEPENDS src/sycl.cpp src/nd.h src/runtime.h VERBATIM)
+  add_custom_target(ddak_sycl ALL DEPENDS libddak_sycl.so)
+  install(PROGRAMS ${CMAKE_BINARY_DIR}/libddak_sycl.so DESTINATION lib/ddak)
 endif()
 if(LLVM_VERSION_MAJOR EQUAL 19 AND EXISTS ${LLVM_INCLUDE_DIRS}/clang/Interpreter/Interpreter.h)
   find_library(CLANG_CPP NAMES libclang-cpp.so.19.1 libclang-cpp.so.19 clang-cpp HINTS ${LLVM_LIBRARY_DIRS} REQUIRED)

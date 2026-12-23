@@ -118,6 +118,10 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
   - [제안] `math.`만: `cbrt` `trunc` `llround` `sinh` `cosh` `tanh` `asinh` `acosh` `atanh` `exp2` `expm1` `log1p` `erf` `erfc` `tgamma` `lgamma` `remainder` `copysign` `fma` `lerp` `isnan` `isinf` `isfinite` `degrees` `radians`
   - [제안] 정수: `isqrt` `is_prime`, 결과가 `bigint`인 `factorial` `comb` `perm`
   - [제안] 상수: `math.pi` `e` `tau` `phi` `sqrt2` `ln2` `ln10` `inf` `nan`
+- [확정] `np`: NumPy 같은 배열. `sycl`: 같은 배열을 GPU에서 (SYCL. Intel과 NVIDIA, AMD는 지원하지 않음)
+  - [제안] 두 모듈의 함수와 문법은 같음: `import sycl as np;`. 설명은 `docs/np.md`
+  - [제안] `a[1:3, 0]` 같은 슬라이스는 이 배열에만. 잘라낸 것과 `reshape`한 것은 복사본
+  - [제안] 값이 하나인 배열은 숫자로, 숫자와 `vector`는 배열로 자동 변환
 - [제안] 다음: `regex`, `random`, `thread` / 나중: `sqlite`, `crypto`
 
 ## 동시성 [확정: Go 방식]

@@ -245,6 +245,27 @@ struct Parser {
         e->a = argList("}");
         return e;
     }
+    // What is in [ ]: an expression, or for arrays of np and sycl also slices and several of them
+    ExprP index() {
+        ExprP all;
+        while (true) {
+            Pos pos = cur().pos;
+            auto s = mk(Ex::Slice, pos);
+            ExprP x;
+            if (!cur().is(":") && !cur().is("::")) x = assign();
+            if (cur().is(":") || cur().is("::")) {
+                if (x) { s->a.push_back(x); s->text += "f"; }
+                bool two = next().text == "::";
+                auto part = [&](const char* t) { if (!cur().is(":") && !cur().is(",") && !cur().is("]")) { s->a.push_back(assign()); s->text += t; } };
+                if (!two) { part("t"); two = accept(":"); }
+                if (two) part("s");
+                x = s;
+            }
+            all = all ? bin(",", all, x, pos) : x;
+            if (!cur().is(",")) return all;
+            next();
+        }
+    }
     ExprP postfix() {
         ExprP e = primary();
         while (true) {
@@ -255,7 +276,7 @@ struct Parser {
                 e = c;
             } else if (cur().is("[")) {
                 auto c = mk(Ex::Index, next().pos);
-                c->a = {e, expr()};
+                c->a = {e, index()};
                 expect("]");
                 e = c;
             } else if (cur().is(".") || cur().is("->")) {

@@ -1,0 +1,39 @@
+import np;
+import zeros, Array@np;
+import os;
+
+struct Layer { np.Array w; np.Array b; };
+np.Array run(const Layer& l, np.Array x) { return np.tanh(np.matmul(x, l.w) + l.b); }
+
+int main() {
+    Layer l{np.ones({3, 2}) * 0.5, np.zeros(2)};
+    cout << run(l, np.array({{1, 2, 3}})):.4 << endl;
+    vector<Array> v;
+    for (int i = 0; i < 3; i++) v.push_back(np.full(2, i));
+    cout << np.stack(v) << zeros(2) << endl;
+
+    channel<double> c;
+    for (int i = 1; i <= 3; i++) go [=] { c <- np.arange(i * 1000).sum(); }();
+    double total = 0;
+    for (int i = 0; i < 3; i++) total += <-c;
+    cout << (long long)total << endl;
+
+    auto f = [&](np.Array x) { return x * 2 + 1; };
+    cout << f(3) << f(np.arange(3)) << endl;
+
+    // 40 GB in all: the arrays that are no longer used have to go
+    double last = 0;
+    for (int i = 0; i < 500; i++) { auto big = np.full(10000000, i); last = big[5]; }
+    cout << last << endl;
+
+    int i = 0;
+    auto a = np.zeros(4);
+    a[i++] += 5;
+    cout << a << i << endl;
+    const np.Array k = np.arange(3);
+    cout << k[0] + k[2] << " " << (k[1] == 1 ? "yes" : "no") << endl;
+    np.Array e = np.zeros(0);
+    cout << e << e.sum() << endl;
+    auto [m, err] = e.max();
+    cout << err << endl;
+}

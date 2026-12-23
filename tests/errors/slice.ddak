@@ -1,0 +1,2 @@
+// 슬라이스는 np와 sycl의 배열에만
+int main() { vector<int> v = {1, 2, 3}; cout << v[0:2] << endl; }

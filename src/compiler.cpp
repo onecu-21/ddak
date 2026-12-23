@@ -575,6 +575,7 @@ struct Compiler {
         if (o == "()") return;
         bool user = self;
         for (auto* t : f->params) user |= t->k == K::Struct || t->k == K::Enum;
+        if (f->d->params.size() && isNd(f->params[0])) return;  // element by element, with arrays as results
         if (!user) fail(f->d->pos, "연산자는 struct나 enum에만 만들 수 있습니다");
         static const std::set<std::string> one = {"!", "~", "++", "--"}, both = {"+", "-", "*", "&"};
         size_t want = one.count(o) ? 1 : 2;
@@ -850,6 +851,8 @@ struct Compiler {
             return {to, r, true};
         }
         if (f->k == K::Native && derives(f, to)) return {to, v.r, v.owned};
+        if (isNd(to) && toNd(f)) return ndFrom(v, to, pos);
+        if (isNd(f) && fromNd(to)) return ndTo(v, to, pos);
         if (to == tIStream && f->k == K::Bool) return constI(0, tIStream, dst);  // return is >> x;
         if (to->k == K::Struct && structOf.count(to)) {  // implicit constructor
             ExprP x = done(v, pos);
@@ -880,7 +883,7 @@ struct Compiler {
         return truth(expr(e, tBool), e->pos);
     }
     int truth(Val v, Pos pos) {
-        if (v.t->k == K::Json) v = convert(v, tBool, pos);
+        if (v.t->k == K::Json || isNd(v.t)) v = convert(v, tBool, pos);
         if (v.t->k == K::Foreign && v.t->name.back() != '*') return foreign("static_cast<bool>($0)", {{v}}, pos).r;
         if (v.t->k == K::Double) v = convert(v, tBool, pos);
         if (big(v.t)) return callNat("big.bool", {v.r}, tBool).r;
@@ -1388,6 +1391,7 @@ struct Compiler {
                     if (!v.t) fail(e->pos, b.t->str() + "에는 operator[]가 없습니다");
                     return v;
                 }
+                if (isNd(b.t)) { std::vector<ExprP> items; ndItems(e->a[1], items); return ndIndex(b, items, e->pos); }
                 if (seq(b.t)) {
                     int i = shared(e->a[1], tLong).r, r = dstOr(dst);
                     at = e->pos;
@@ -1402,6 +1406,7 @@ struct Compiler {
                 F->top = std::max(F->top, b.r + 1);
                 return loadL(lval(e));
             }
+            case Ex::Slice: fail(e->pos, "a[1:3] 같은 슬라이스는 np와 sycl의 배열에만 쓸 수 있습니다");
             case Ex::Unary: return unary(e, dst);
             case Ex::Postfix: {
                 if (constRoot(e->a[0])) constError(e->a[0]);
@@ -1614,6 +1619,7 @@ struct Compiler {
         if (o == "!") {
             Val v = expr(e->a[0], tBool);
             if (v.t->k == K::Struct) if (Val u = tryOperator(o, {e->a[0]}, {v}, e->pos); u.t) return u;
+            if (isNd(v.t)) { at = e->pos; return callNat(ndMod(v.t) + "__not", {v.r}, v.t); }
             int c = truth(v, e->pos), r = dstOr(dst);
             emit(OP_NOT, r, c);
             return {tBool, r, true};
@@ -1631,6 +1637,7 @@ struct Compiler {
         if (v.t->k == K::Foreign) return foreign(o + "$0", {{v}}, e->pos);
         if (v.t->k == K::Struct || v.t->k == K::Enum) if (Val u = tryOperator(o, {e->a[0]}, {v}, e->pos); u.t) return u;
         if (isNumber(v.t) && o != "~") return o == "+" ? v : callNat("num.neg", {v.r}, tNum);
+        if (isNd(v.t) && o != "~") { at = e->pos; return o == "+" ? v : callNat(ndMod(v.t) + "__neg", {v.r}, v.t); }
         if (big(v.t)) return o == "+" ? v : callNat(o == "-" ? "big.neg" : "big.not", {v.r}, tBig);
         if (!num(v.t)) fail(e->pos, v.t->str() + "에는 " + o + "를 쓸 수 없습니다");
         Type* t = promote(v.t);
@@ -1809,9 +1816,121 @@ struct Compiler {
         if (Val v = userBinary(o, e->a[0], e->a[1], a, b, e->pos); v.t) return v;
         return arith(o, a, b, e->pos, dst);
     }
-    static bool custom(Type* t) { return t->k == K::Struct || t->k == K::Enum; }
+    static bool custom(Type* t) { return t->k == K::Struct || t->k == K::Enum || isNd(t); }
+    // ---------- arrays of np and sycl ----------
+    static bool isNd(Type* t) { return t && t->k == K::Native && (t->name == "np::Array" || t->name == "sycl::Array"); }
+    static std::string ndMod(Type* t) { return t->name.substr(0, t->name.size() - 5); }  // "np::"
+    static Type* leaf(Type* t) { while (t->k == K::Vector && t->name.empty()) t = t->elem; return t; }
+    static bool toNd(Type* f) {  // numbers, vectors of them and arrays of the other module
+        if (!f) return false;
+        if (f->k == K::Vector) { Type* l = leaf(f); return l->k == K::Bool || l->k == K::Int || l->k == K::Double; }
+        return (num(f) && f->k != K::Enum) || isNumber(f) || isNd(f);
+    }
+    static bool fromNd(Type* t) { return (num(t) && t->k != K::Enum) || (t->k == K::Vector && toNd(t)); }
+    Val ndFrom(Val v, Type* to, Pos pos) {
+        Type* f = v.t;
+        at = pos;
+        if (isNd(f)) return callNat(ndMod(to) == "np::" ? "sycl::__tonp" : "sycl::__fromnp", {v.r}, to);
+        if (f->k == K::Vector) return callNat(ndMod(to) + "__fromvec", {v.r, constI(f->id, tInt, -1).r}, to);
+        if (isNumber(f)) v = convert(v, tDouble, pos);
+        if (v.t->k == K::Bool) return callNat(ndMod(to) + "__fromb", {v.r}, to);
+        if (v.t->k == K::Double) return callNat(ndMod(to) + "__fromd", {v.r}, to);
+        return callNat(ndMod(to) + "__fromi", {v.r}, to);
+    }
+    Val ndTo(Val v, Type* to, Pos pos) {
+        at = pos;
+        std::string m = ndMod(v.t);
+        if (to->k == K::Vector) return callNat(m + "__tovec", {v.r, constI(to->id, tInt, -1).r}, to);
+        if (to->k == K::Bool) return callNat(m + "__tob", {v.r}, tBool);
+        if (to->k == K::Double) return convert(callNat(m + "__tod", {v.r}, tDouble), to, pos);
+        return convert(callNat(m + "__toi", {v.r}, tLong), to, pos);
+    }
+    // {{1, 2}, {3, 4}} where an array is wanted
+    Val ndLiteral(ExprP e, Type* want) {
+        bool d = false;
+        size_t depth = 0;
+        for (ExprP x = e; x->kind == Ex::Init && !x->type; x = x->a.empty() ? std::make_shared<Expr>() : x->a[0]) depth++;
+        std::function<void(ExprP, size_t)> look = [&](ExprP x, size_t k) {
+            if (x->kind == Ex::Init && !x->type) {
+                if (k == depth) fail(x->pos, "안쪽 { }의 깊이가 서로 다릅니다");
+                for (auto& y : x->a) look(y, k + 1);
+                return;
+            }
+            if (k != depth) fail(x->pos, "안쪽 { }의 깊이가 서로 다릅니다");
+            Type* t = typeOf(x, nullptr);
+            if (!num(t) && !isNumber(t) && !isNd(t)) fail(x->pos, "배열에는 숫자만 넣을 수 있는데 " + t->str() + "입니다");
+            d |= t->k == K::Double || isNumber(t) || isNd(t);
+        };
+        look(e, 0);
+        Type* t = d ? tDouble : tLong;
+        for (size_t i = 0; i < depth; i++) t = compose(K::Vector, t);
+        return ndFrom(braces(t, e->a, e->pos, -1), want, e->pos);
+    }
+    static void ndItems(ExprP e, std::vector<ExprP>& out) {
+        if (e->kind == Ex::Binary && e->text == ",") { ndItems(e->a[0], out); ndItems(e->a[1], out); } else out.push_back(e);
+    }
+    // a[...] = v when v is there, otherwise a[...]
+    Val ndIndex(Val b, const std::vector<ExprP>& items, Pos pos, int v = -1) {
+        std::string m = ndMod(b.t);
+        if (items.size() == 1 && items[0]->kind != Ex::Slice) {
+            Val i = expr(items[0]);
+            if (isNd(i.t) || i.t->k == K::Vector) {
+                i = convert(i, b.t, items[0]->pos);
+                at = pos;
+                return v < 0 ? callNat(m + "__take", {b.r, i.r}, b.t) : callNat(m + "__puta", {b.r, i.r, v}, tVoid);
+            }
+        }
+        std::vector<int> r = {b.r};
+        if (v >= 0) r.push_back(v);
+        r.push_back(constI((int64_t)items.size(), tLong, -1).r);
+        int zero = constI(0, tLong, -1).r;
+        for (auto& x : items) {
+            if (x->kind != Ex::Slice) { r.insert(r.end(), {zero, shared(x, tLong).r, zero, zero}); continue; }
+            int kind = 1, part[3] = {zero, zero, zero};
+            for (size_t i = 0; i < x->text.size(); i++) {
+                int k = x->text[i] == 'f' ? 0 : x->text[i] == 't' ? 1 : 2;
+                kind |= 2 << k;
+                part[k] = shared(x->a[i], tLong).r;
+            }
+            r.insert(r.end(), {constI(kind, tLong, -1).r, part[0], part[1], part[2]});
+        }
+        at = pos;
+        return callNat(m + (v < 0 ? "__get" : "__put"), r, v < 0 ? b.t : tVoid);
+    }
+    Val ndAssign(ExprP e) {
+        ExprP l = e->a[0], base = l->a[0];
+        std::vector<ExprP> items;
+        ndItems(l->a[1], items);
+        while (base->kind == Ex::Index && isNd(typeOf(base->a[0], nullptr))) {  // a[0][1] = v means a[0, 1] = v
+            std::vector<ExprP> outer;
+            ndItems(base->a[1], outer);
+            for (auto& x : outer) if (x->kind == Ex::Slice || !num(typeOf(x, nullptr))) fail(l->pos, "잘라낸 배열은 복사본입니다. a[1:3, 0] = v 처럼 한 번에 쓰세요");
+            items.insert(items.begin(), outer.begin(), outer.end());
+            base = base->a[0];
+        }
+        Val b = expr(base);
+        if (e->text != "=") {  // what the indexes contain is evaluated once
+            for (auto& x : items) {
+                if (x->kind != Ex::Slice) { x = done(own(expr(x)), x->pos); continue; }
+                auto y = std::make_shared<Expr>(*x);
+                for (auto& z : y->a) z = done(own(expr(z)), z->pos);
+                x = y;
+            }
+        }
+        Val v = convert(expr(e->a[1], b.t), b.t, e->a[1]->pos);
+        if (e->text != "=") {
+            Val old = ndIndex(b, items, l->pos);
+            std::string o = e->text.substr(0, e->text.size() - 1);
+            Val x = tryOperator(o, {done(old, l->pos), done(v, l->pos)}, {old, v}, e->pos);
+            if (!x.t) fail(e->pos, "배열에는 " + e->text + "를 쓸 수 없습니다");
+            v = x;
+        }
+        ndIndex(b, items, l->pos, v.r);
+        return v;
+    }
     Val userBinary(const std::string& o, ExprP ea, ExprP eb, Val a, Val b, Pos pos) {
         if (!a.t || !b.t || (!custom(a.t) && !custom(b.t))) return {};
+        if ((isNd(a.t) && b.t->k == K::Null) || (isNd(b.t) && a.t->k == K::Null)) return {};
         if (Val v = tryOperator(o, {ea, eb}, {a, b}, pos); v.t) return v;
         auto flip = [&](Val v) { int r = alloc(); emit(OP_NOT, r, v.r); return Val{tBool, r, true}; };
         if (o == "!=") if (Val v = tryOperator("==", {ea, eb}, {a, b}, pos); v.t) return flip(v);
@@ -1823,7 +1942,7 @@ struct Compiler {
     void boolInto(ExprP e, int r) {
         Val v = expr(e, tBool);
         if (v.t->k == K::Bool) { mov(r, v.r); return; }
-        if (num(v.t) || v.t->k == K::Json) { mov(r, convert(v, tBool, e->pos).r); return; }
+        if (num(v.t) || v.t->k == K::Json || isNd(v.t)) { mov(r, convert(v, tBool, e->pos).r); return; }
         if (big(v.t) || isNumber(v.t)) { mov(r, truth(v, e->pos)); return; }
         int c = v.r;
         if (v.t->k == K::Foreign && v.t->name.back() != '*') c = foreign("static_cast<bool>($0)", {{v}}, e->pos).r;
@@ -1869,6 +1988,13 @@ struct Compiler {
         if (fmt < 0 && manipulator(x, stream)) { F->top = save; return; }
         Val v = expr(x);
         if (v.t == tOStream) fail(x->pos, "출력 식을 다시 출력할 수 없습니다. << 로 이어서 쓰세요");
+        if (isNd(v.t)) {
+            Val f = constI(0, tInt, -1);
+            f = {tString, alloc(), true};
+            emit(OP_CONSTS, f.r, 0, 0, fmt < 0 ? str("") : fmt);
+            v = callNat(ndMod(v.t) + "__str", {v.r, f.r}, tString);
+            fmt = -1;
+        }
         if (custom(v.t) && fmt < 0) {
             Val out = stream < 0 ? Val{tOStream, -stream - 1, true} : constI(stream, tOStream, -1);
             if (tryOperator("<<", {done(out, x->pos), x}, {out, v}, x->pos).t) { F->top = save; return; }
@@ -1915,6 +2041,7 @@ struct Compiler {
     Val assign(ExprP e) {
         ExprP l = e->a[0], r = e->a[1];
         if (constRoot(l)) constError(l);
+        if (l->kind == Ex::Index && isNd(typeOf(l->a[0], nullptr))) return ndAssign(e);
         if (e->text == "=") {
             if (l->kind == Ex::Name) if (Local* v = findLocal(l->text)) if (!v->mem) {
                 if (v->t->k == K::Foreign || r->kind == Ex::Ternary) { int t = alloc(); into(r, v->t, t); mov(v->r, t); }
@@ -1988,6 +2115,7 @@ struct Compiler {
         }
         Type* t = e->type ? (e->type->name == "auto" ? want : resolve(e->type.get(), F->m)) : want;
         if (!t) fail(e->pos, "{...}의 타입을 알 수 없습니다. 타입 이름을 앞에 쓰세요");
+        if (isNd(t) && !e->type) return ndLiteral(e, t);
         if (e->type && !e->braces) return construct(t, e->a, e->pos, dst);
         return braces(t, e->a, e->pos, dst);
     }
@@ -2396,7 +2524,7 @@ struct Compiler {
         if (!from) {
             if (x->kind == Ex::Lambda) return to->k == K::Func && to->fields.size() == x->params.size() ? 1 : -1;
             if (x->type) return to->k == K::Func ? 1 : -1;
-            return to->isObj() && to != tString ? 1 : to->k == K::Json ? 2 : -1;
+            return (to->isObj() && to != tString) || isNd(to) ? 1 : to->k == K::Json ? 2 : -1;
         }
         if (from == to) return 0;
         if (num(from) && num(to) && to->k != K::Enum) return (from->k == K::Double ? to == tDouble : to == promote(from)) ? 1 : 2;
@@ -2405,6 +2533,7 @@ struct Compiler {
         if (isNumber(from) && num(to) && to->k != K::Enum) return to == tDouble ? 1 : 2;
         if (from->k == K::Null) return to->k == K::Pointer || to->k == K::Func || to->k == K::Native || to->k == K::Error ? 1 : -1;
         if (from->k == K::Native && derives(from, to)) return 1;
+        if ((isNd(to) && toNd(from)) || (isNd(from) && fromNd(to))) return 4;
         if (from->k == K::Foreign || to->k == K::Foreign) return 3;
         if (to->k == K::Json) return from->isObj() || numeric(from) ? 3 : -1;
         if (from->k == K::Json) return numeric(to) || to->isObj() ? 3 : -1;
@@ -2508,7 +2637,8 @@ struct Compiler {
         int k = 1;
         for (FuncSym* c = f; c; c = sibling(++k)) {
             bool ok = args.size() <= c->params.size();
-            for (size_t i = 0; ok && i < ts.size(); i++) ok = !ts[i] ? c->params[i]->isObj() && c->params[i] != tString : ts[i] == c->params[i] || (num(ts[i]) && num(c->params[i]));
+            for (size_t i = 0; ok && i < ts.size(); i++) ok = !ts[i] ? (c->params[i]->isObj() && c->params[i] != tString) || isNd(c->params[i])
+                                                                       : ts[i] == c->params[i] || (num(ts[i]) && num(c->params[i])) || (isNd(c->params[i]) && toNd(ts[i])) || (isNd(ts[i]) && fromNd(c->params[i]));
             if (ok) return c;
         }
         return f;

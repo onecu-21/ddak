@@ -30,6 +30,7 @@ enum class Ex {
     Ternary,    // a[0] ? a[1] : a[2]
     Call,       // a[0] callee, a[1..] args
     Index,      // a[0][a[1]]
+    Slice,      // from:to:step inside [ ]; text has one letter for each part that is there: f t s
     Member,     // a[0].name   (arrow: ->)
     New,        // type, a = args, braces
     Init,       // {a...}  optional type for Name{...}
