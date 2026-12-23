@@ -1,2 +1,4 @@
 build/
 dist/
+editors/zed/grammars/
+editors/zed/extension.wasm
