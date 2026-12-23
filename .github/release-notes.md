@@ -1,4 +1,10 @@
-## 새로운 것
+## 0.2.1
+
+- **한 줄 설치:** Windows는 cmd, PowerShell 5.1, PowerShell 7 어디서든 됩니다. PATH도 등록합니다.
+- **미리 만든 것이 없는 컴퓨터**에서는 설치 스크립트가 소스에서 빌드합니다. Alpine, Arch, Debian 12에서 확인했고, Windows ARM과 RISC-V는 시험 중입니다.
+- 언어와 모듈은 0.2.0과 같습니다.
+
+## 0.2에서 새로운 것
 
 - **`gui`가 우리 문법이 됐습니다.** `gui.window("제목") { gui.button("확인") { ... } }`. 변수를 바꾸면 화면이 저절로 바뀝니다. 예전 Qt 방식은 `import qt;`
 - **Windows에서도 `gui`와 `qt`가 됩니다.** Qt는 설치 파일에 들어 있습니다.
