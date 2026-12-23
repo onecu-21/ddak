@@ -26,14 +26,24 @@ extern "C" int ddak_aot_main(int argc, char** argv, const char* blob, int64_t si
     _exit(rc);
 }
 #ifdef _WIN32
-extern "C" void ___chkstk_ms();  // called by functions with a large frame
+// Called by functions with a large frame
+#ifdef __aarch64__
+#define DDAK_CHKSTK __chkstk
+#else
+#define DDAK_CHKSTK ___chkstk_ms
+#endif
+extern "C" void DDAK_CHKSTK();
 #endif
 void ddakJitSymbols(void (*def)(void*, const char*, void*), void* u) {
     def(u, "ddak_call_idx", (void*)ddak_call_idx);
     def(u, "ddak_err", (void*)ddak_err);
     def(u, "helperTable", (void*)helperTable);
 #ifdef _WIN32
-    def(u, "___chkstk_ms", (void*)___chkstk_ms);
+#ifdef __aarch64__
+    def(u, "__chkstk", (void*)DDAK_CHKSTK);
+#else
+    def(u, "___chkstk_ms", (void*)DDAK_CHKSTK);
+#endif
 #endif
 }
 
