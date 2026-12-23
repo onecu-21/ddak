@@ -65,7 +65,7 @@ curl -fsSL https://raw.githubusercontent.com/onecu-21/ddak/main/install.sh | sh
 
 PATH까지 등록하므로 새 터미널을 열면 `ddak`을 쓸 수 있다. 다시 실행하면 최신 버전이 된다. macOS용은 아직 릴리스에 없다.
 
-미리 만든 것이 있으면(Windows x64, glibc 2.39 이상인 Linux x64와 arm64) 그것을 받고, 없으면(Windows ARM, RISC-V, Alpine, Debian 12 등) 소스에서 빌드한다. 빌드에는 시간이 걸리고, Linux에서는 필요한 패키지를 `sudo`로 설치한다. Windows는 [릴리스](https://github.com/onecu-21/ddak/releases/latest)의 `ddak-windows-x64-setup.exe`를 직접 실행해도 된다.
+미리 만든 것이 있으면(Windows x64, glibc 2.39 이상인 Linux x64와 arm64) 그것을 받고, 없으면(Windows ARM, Alpine, Debian 12 등) 소스에서 빌드한다. 빌드에는 시간이 걸리고, Linux에서는 필요한 패키지를 `sudo`로 설치한다. Windows는 [릴리스](https://github.com/onecu-21/ddak/releases/latest)의 `ddak-windows-x64-setup.exe`를 직접 실행해도 된다.
 
 실행에는 다른 것이 필요 없다. `ddak build`와 C/C++ `import`에는 C++ 컴파일러가 있어야 한다. Windows에는 아직 C/C++ `import`, `webview`가 없다.
 

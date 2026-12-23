@@ -1,7 +1,7 @@
 ## 0.2.1
 
 - **한 줄 설치:** Windows는 cmd, PowerShell 5.1, PowerShell 7 어디서든 됩니다. PATH도 등록합니다.
-- **미리 만든 것이 없는 컴퓨터**에서는 설치 스크립트가 소스에서 빌드합니다. Alpine, Arch, Debian 12에서 확인했고, Windows ARM과 RISC-V는 시험 중입니다.
+- **미리 만든 것이 없는 컴퓨터**에서는 설치 스크립트가 소스에서 빌드합니다. Alpine, Arch, Debian 12, Windows ARM에서 확인했습니다.
 - 언어와 모듈은 0.2.0과 같습니다.
 
 ## 0.2에서 새로운 것

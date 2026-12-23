@@ -151,7 +151,7 @@ main() {
   case "$(uname -s)" in Linux) os=linux;; Darwin) os=macos;; *) die "Linux와 macOS용입니다. Windows에서는: powershell -c \"irm https://raw.githubusercontent.com/onecu-21/ddak/main/install.ps1 | iex\"";; esac
   machine=$(uname -m)
   if [ $os = macos ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then machine=arm64; fi  # a shell under Rosetta
-  case $machine in x86_64|amd64) cpu=x64;; arm64|aarch64) cpu=arm64;; *) cpu=;; esac
+  case $machine in x86_64|amd64) cpu=x64;; arm64|aarch64) cpu=arm64;; riscv*) die "RISC-V는 지원하지 않습니다.";; *) cpu=;; esac
   has curl || die "curl이 필요합니다"
   home=${DDAK_HOME:-$HOME/.local/share/ddak}; bin=$HOME/.local/bin
   if [ -e "$home" ] && [ ! -f "$home/lib/ddak/libddakrt.a" ]; then die "$home 에 다른 파일이 있어 멈춥니다. DDAK_HOME으로 다른 폴더를 고르세요"; fi

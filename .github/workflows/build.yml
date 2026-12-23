@@ -232,13 +232,10 @@ jobs:
           - { image: "debian:12", platform: linux/amd64 }
           - { image: "archlinux:latest", platform: linux/amd64 }
           - { image: "alpine:latest", platform: linux/amd64 }
-          - { image: "debian:13", platform: linux/riscv64 }
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - if: "contains(matrix.platform, 'riscv')"
-        uses: docker/setup-qemu-action@v3
       - run: |
           docker run --rm --platform ${{ matrix.platform }} -v "$PWD:/src:ro" ${{ matrix.image }} sh -c '
             set -e

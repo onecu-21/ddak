@@ -366,13 +366,7 @@ int buildNative(Compiled& c, const std::string& outArg) {
 #endif
     auto* target = TargetRegistry::lookupTarget(tt, err);
     if (!target) { std::cerr << err << "\n"; return 1; }
-    TargetOptions opts;
-    std::string features;
-#if defined(__riscv) && defined(__riscv_float_abi_double)
-    features = "+m,+a,+f,+d,+c";  // what Linux distributions are built for; the default has no floating point
-    opts.MCOptions.ABIName = "lp64d";
-#endif
-    std::unique_ptr<TargetMachine> tm(target->createTargetMachine(tt, "", features, opts, Reloc::PIC_));
+    std::unique_ptr<TargetMachine> tm(target->createTargetMachine(tt, "", "", TargetOptions(), Reloc::PIC_));
     mod.setDataLayout(tm->createDataLayout());
 #if LLVM_VERSION_MAJOR >= 21
     mod.setTargetTriple(Triple(triple));

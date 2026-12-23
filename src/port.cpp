@@ -248,20 +248,6 @@ static char* prepare(char* top, void (*entry)()) {
     p[11] = (void*)entry;    // x30
     return (char*)p;
 }
-#elif defined(__riscv) && __riscv_xlen == 64 && defined(__riscv_float_abi_double)
-__asm__(".text\n.globl " SWITCH_SYM "\n.p2align 4\n" SWITCH_SYM ":\n"
-        "addi sp, sp, -208\n sd ra, 0(sp)\n sd s0, 8(sp)\n sd s1, 16(sp)\n sd s2, 24(sp)\n sd s3, 32(sp)\n sd s4, 40(sp)\n sd s5, 48(sp)\n sd s6, 56(sp)\n sd s7, 64(sp)\n sd s8, 72(sp)\n sd s9, 80(sp)\n sd s10, 88(sp)\n sd s11, 96(sp)\n"
-        "fsd fs0, 104(sp)\n fsd fs1, 112(sp)\n fsd fs2, 120(sp)\n fsd fs3, 128(sp)\n fsd fs4, 136(sp)\n fsd fs5, 144(sp)\n fsd fs6, 152(sp)\n fsd fs7, 160(sp)\n fsd fs8, 168(sp)\n fsd fs9, 176(sp)\n fsd fs10, 184(sp)\n fsd fs11, 192(sp)\n"
-        "sd sp, 0(a0)\n mv sp, a1\n"
-        "ld ra, 0(sp)\n ld s0, 8(sp)\n ld s1, 16(sp)\n ld s2, 24(sp)\n ld s3, 32(sp)\n ld s4, 40(sp)\n ld s5, 48(sp)\n ld s6, 56(sp)\n ld s7, 64(sp)\n ld s8, 72(sp)\n ld s9, 80(sp)\n ld s10, 88(sp)\n ld s11, 96(sp)\n"
-        "fld fs0, 104(sp)\n fld fs1, 112(sp)\n fld fs2, 120(sp)\n fld fs3, 128(sp)\n fld fs4, 136(sp)\n fld fs5, 144(sp)\n fld fs6, 152(sp)\n fld fs7, 160(sp)\n fld fs8, 168(sp)\n fld fs9, 176(sp)\n fld fs10, 184(sp)\n fld fs11, 192(sp)\n"
-        "addi sp, sp, 208\n ret\n");
-static char* prepare(char* top, void (*entry)()) {
-    auto* p = (void**)top - 26;
-    memset(p, 0, 208);
-    p[0] = (void*)entry;     // ra
-    return (char*)p;
-}
 #else
 // Any other 64-bit CPU: what the C library has. Slower, because it also saves the signal mask.
 #include <ucontext.h>
