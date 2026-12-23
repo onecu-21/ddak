@@ -140,7 +140,11 @@ __attribute__((noinline)) void stackSwitch(Stack& from, Stack& to) {
     jmp_buf regs;  // SwitchToFiber keeps the registers out of sight of the GC, so leave a copy on the stack
     __builtin_unwind_init();
     memset(&regs, 0, sizeof regs);
+#ifdef __aarch64__
+    __asm__ volatile("stp x19, x20, [%0]\n stp x21, x22, [%0, #16]\n stp x23, x24, [%0, #32]\n stp x25, x26, [%0, #48]\n stp x27, x28, [%0, #64]\n str x29, [%0, #80]" : : "r"(&regs) : "memory");
+#else
     __asm__ volatile("movq %%rbx, 0(%0)\n movq %%rsi, 8(%0)\n movq %%rdi, 16(%0)\n movq %%r12, 24(%0)\n movq %%r13, 32(%0)\n movq %%r14, 40(%0)\n movq %%r15, 48(%0)\n movq %%rbp, 56(%0)" : : "r"(&regs) : "memory");
+#endif
     from.sp = (char*)__builtin_alloca(16);
     SwitchToFiber(to.fiber);
     __asm__ volatile("" : : "r"(&regs) : "memory");
@@ -242,8 +246,38 @@ static char* prepare(char* top, void (*entry)()) {
     p[11] = (void*)entry;    // x30
     return (char*)p;
 }
+#elif defined(__riscv) && __riscv_xlen == 64 && defined(__riscv_float_abi_double)
+__asm__(".text\n.globl " SWITCH_SYM "\n.p2align 4\n" SWITCH_SYM ":\n"
+        "addi sp, sp, -208\n sd ra, 0(sp)\n sd s0, 8(sp)\n sd s1, 16(sp)\n sd s2, 24(sp)\n sd s3, 32(sp)\n sd s4, 40(sp)\n sd s5, 48(sp)\n sd s6, 56(sp)\n sd s7, 64(sp)\n sd s8, 72(sp)\n sd s9, 80(sp)\n sd s10, 88(sp)\n sd s11, 96(sp)\n"
+        "fsd fs0, 104(sp)\n fsd fs1, 112(sp)\n fsd fs2, 120(sp)\n fsd fs3, 128(sp)\n fsd fs4, 136(sp)\n fsd fs5, 144(sp)\n fsd fs6, 152(sp)\n fsd fs7, 160(sp)\n fsd fs8, 168(sp)\n fsd fs9, 176(sp)\n fsd fs10, 184(sp)\n fsd fs11, 192(sp)\n"
+        "sd sp, 0(a0)\n mv sp, a1\n"
+        "ld ra, 0(sp)\n ld s0, 8(sp)\n ld s1, 16(sp)\n ld s2, 24(sp)\n ld s3, 32(sp)\n ld s4, 40(sp)\n ld s5, 48(sp)\n ld s6, 56(sp)\n ld s7, 64(sp)\n ld s8, 72(sp)\n ld s9, 80(sp)\n ld s10, 88(sp)\n ld s11, 96(sp)\n"
+        "fld fs0, 104(sp)\n fld fs1, 112(sp)\n fld fs2, 120(sp)\n fld fs3, 128(sp)\n fld fs4, 136(sp)\n fld fs5, 144(sp)\n fld fs6, 152(sp)\n fld fs7, 160(sp)\n fld fs8, 168(sp)\n fld fs9, 176(sp)\n fld fs10, 184(sp)\n fld fs11, 192(sp)\n"
+        "addi sp, sp, 208\n ret\n");
+static char* prepare(char* top, void (*entry)()) {
+    auto* p = (void**)top - 26;
+    memset(p, 0, 208);
+    p[0] = (void*)entry;     // ra
+    return (char*)p;
+}
 #else
-#error "이 CPU는 아직 지원하지 않습니다 (x86-64, arm64만)"
+// Any other 64-bit CPU: what the C library has. Slower, because it also saves the signal mask.
+#include <ucontext.h>
+extern "C" __attribute__((noinline)) void ddak_switch(char** save, char* to) {
+    ucontext_t me;
+    *save = (char*)&me;
+    swapcontext(&me, (ucontext_t*)to);
+}
+static char* prepare(char* top, void (*entry)()) {
+    auto* u = (ucontext_t*)(((uintptr_t)top - sizeof(ucontext_t)) & ~(uintptr_t)63);
+    char* low = (char*)u - 65536;  // makecontext only needs the end of the stack, so the start does not have to be the real one
+    getcontext(u);
+    u->uc_stack.ss_sp = low;
+    u->uc_stack.ss_size = 65536;
+    u->uc_link = nullptr;
+    makecontext(u, entry, 0);
+    return (char*)u;
+}
 #endif
 static size_t guard() { static size_t n = (size_t)sysconf(_SC_PAGESIZE); return n; }
 #ifndef MAP_NORESERVE

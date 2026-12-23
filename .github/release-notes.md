@@ -14,9 +14,13 @@ macOS 버전은 아직 없습니다.
 
 ## 설치
 
-**Windows** (10 1903 이상, x64): `ddak-windows-x64-setup.exe`를 받아 실행합니다. 서명이 없어서 SmartScreen 경고가 뜨면 "추가 정보 → 실행"을 누르세요. 설치 뒤 새 터미널에서 `ddak`을 씁니다.
+**Windows** (10 1903 이상, x64): cmd나 PowerShell에서 아래 명령을 실행하거나, `ddak-windows-x64-setup.exe`를 받아 실행합니다. 서명이 없어서 SmartScreen 경고가 뜨면 "추가 정보 → 실행"을 누르세요. 설치 뒤 새 터미널에서 `ddak`을 씁니다.
 
-**Linux** (x64, arm64, glibc 2.39 이상: Debian 13, Ubuntu 24.04, Fedora 등):
+```bat
+powershell -c "irm https://raw.githubusercontent.com/onecu-21/ddak/main/install.ps1 | iex"
+```
+
+**Linux** (x64, arm64, glibc 2.39 이상: Debian 13, Ubuntu 24.04, Fedora 등). 다른 CPU나 배포판에서는 소스에서 빌드합니다:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/onecu-21/ddak/main/install.sh | sh

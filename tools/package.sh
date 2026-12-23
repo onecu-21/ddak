@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 B=$1
 case "$(uname -s)" in Linux) OS=linux;; Darwin) OS=macos;; *) OS=windows;; esac
-case "$(uname -m)" in x86_64) CPU=x64;; *) CPU=arm64;; esac
+case "${MSYSTEM_CARCH:-$(uname -m)}" in x86_64) CPU=x64;; *) CPU=arm64;; esac
 NAME=ddak-$OS-$CPU; D=dist/$NAME
 rm -rf "$D"; mkdir -p "$D/bin" "$D/lib/ddak"
 cp -r examples README.md LICENSE "$D/"
@@ -43,17 +43,18 @@ windows)
     [ -f "$D/lib/ddak/qt/platforms/qwindows.dll" ]
     strip "$D/lib/ddak/libddak_qt.dll"
   fi
+  OBJDUMP=$(command -v objdump || command -v llvm-objdump); STRIP=$(command -v strip || command -v llvm-strip)
   # Every library they need, read from the files: ldd would load them, and hangs on the plugins
   todo=$(ls "$D"/bin/*.exe "$D"/lib/ddak/*.dll "$D"/lib/ddak/qt/*/*.dll 2>/dev/null || true)
   while [ -n "$todo" ]; do
-    names=$(echo "$todo" | xargs objdump -p | awk '/DLL Name:/ {print $3}' | sort -u); todo=
+    names=$(echo "$todo" | xargs "$OBJDUMP" -p | awk '/DLL Name:/ {print $3}' | sort -u); todo=
     for n in $names; do
       if [ -f "$MINGW_PREFIX/bin/$n" ] && [ ! -f "$D/bin/$n" ]; then cp "$MINGW_PREFIX/bin/$n" "$D/bin/"; todo="$todo$D/bin/$n
 "; fi
     done
   done
   ls "$D/bin"
-  strip "$D/bin/ddak.exe"
+  "$STRIP" "$D/bin/ddak.exe"
   (cd dist && zip -qr "$NAME.zip" "$NAME");;
 esac
 du -sh "$D" dist/$NAME.*

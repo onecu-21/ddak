@@ -174,10 +174,71 @@ jobs:
         if: "!cancelled()"
         with: { name: screen-windows, path: screen.png, if-no-files-found: ignore }
 
+  # The one-line installers, as a user runs them. GitHub serves the scripts of this very commit.
+  install-windows:
+    needs: windows
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [cmd, powershell, pwsh]
+    env:
+      URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: ddak-windows-x64 }
+      - { if: "matrix.from == 'cmd'", shell: cmd, run: "set DDAK_SETUP=ddak-windows-x64-setup.exe&& powershell -c \"irm %URL% | iex\"" }
+      - { if: "matrix.from == 'powershell'", shell: powershell, run: "$env:DDAK_SETUP = 'ddak-windows-x64-setup.exe'; irm $env:URL | iex; ddak --version" }
+      - { if: "matrix.from == 'pwsh'", shell: pwsh, run: "$env:DDAK_SETUP = 'ddak-windows-x64-setup.exe'; irm $env:URL | iex; ddak --version" }
+      - name: every shell, with the PATH of a new terminal
+        shell: pwsh
+        run: |
+          & .\tools\try-windows.ps1
+
+  install-windows-arm:
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    env:
+      DDAK_SOURCE: ${{ github.workspace }}
+      DDAK_BUILD: 1
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: irm https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | iex
+      - shell: pwsh
+        run: |
+          & .\tools\try-windows.ps1
+
+  # Machines without a ready-made program
+  install-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "debian:12", platform: linux/amd64 }
+          - { image: "archlinux:latest", platform: linux/amd64 }
+          - { image: "alpine:latest", platform: linux/amd64 }
+          - { image: "debian:13", platform: linux/riscv64 }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - if: "contains(matrix.platform, 'riscv')"
+        uses: docker/setup-qemu-action@v3
+      - run: |
+          docker run --rm --platform ${{ matrix.platform }} -v "$PWD:/src:ro" ${{ matrix.image }} sh -c '
+            set -e
+            if command -v apt-get; then apt-get update -q; apt-get install -yq curl ca-certificates; elif command -v apk; then apk add curl; else pacman -Sy --noconfirm; fi >/dev/null
+            DDAK_SOURCE=/src sh /src/install.sh
+            . ~/.profile 2>/dev/null || true
+            sh /src/tools/try-install.sh'
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     # macOS is not in this release yet, so it does not wait for the macOS jobs
-    needs: [try-linux, try-windows]
+    needs: [try-linux, try-windows, install-windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

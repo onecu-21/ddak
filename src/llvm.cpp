@@ -395,8 +395,10 @@ int buildNative(Compiled& c, const std::string& outArg) {
     }
     fs::path exe = exePath().parent_path();
     fs::path lib = fs::exists(exe / "libddakrt.a") ? exe : exe / "../lib/ddak";
-    #ifdef __APPLE__
+#ifdef __APPLE__
     std::vector<std::string> cmd = {"c++", "-o", out, obj};
+#elif defined(_WIN32) && defined(__aarch64__)
+    std::vector<std::string> cmd = {"clang++", "-o", out, obj};  // there is no gcc there
 #else
     std::vector<std::string> cmd = {"g++", "-o", out, obj};
 #endif
