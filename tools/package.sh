@@ -34,7 +34,6 @@ macos)
   tar -C dist -czf "dist/$NAME.tar.gz" "$NAME";;
 windows)
   cp "$B/ddak.exe" "$D/bin/"
-  ldd "$B/ddak.exe" | awk '$3 ~ /^\/ucrt64\// {print $3}' | sort -u | xargs -I{} cp {} "$D/bin/"
   if [ -f "$B/libddak_qt.dll" ]; then
     cp "$B/libddak_qt.dll" "$B/libddakqt.a" "$D/lib/ddak/"
     for f in platforms/qwindows styles/qmodernwindowsstyle imageformats/qjpeg imageformats/qgif imageformats/qico; do
@@ -42,9 +41,18 @@ windows)
       if [ -f "$p" ]; then mkdir -p "$D/lib/ddak/qt/${f%/*}"; cp "$p" "$D/lib/ddak/qt/${f%/*}/"; fi
     done
     [ -f "$D/lib/ddak/qt/platforms/qwindows.dll" ]
-    PATH="$PWD/$D/bin:$PATH" ldd "$D"/lib/ddak/*.dll "$D"/lib/ddak/qt/*/*.dll | awk '$3 ~ /^\/ucrt64\// {print $3}' | sort -u | xargs -I{} cp {} "$D/bin/"
     strip "$D/lib/ddak/libddak_qt.dll"
   fi
+  # Every library they need, read from the files: ldd would load them, and hangs on the plugins
+  todo=$(ls "$D"/bin/*.exe "$D"/lib/ddak/*.dll "$D"/lib/ddak/qt/*/*.dll 2>/dev/null || true)
+  while [ -n "$todo" ]; do
+    names=$(echo "$todo" | xargs objdump -p | awk '/DLL Name:/ {print $3}' | sort -u); todo=
+    for n in $names; do
+      if [ -f "$MINGW_PREFIX/bin/$n" ] && [ ! -f "$D/bin/$n" ]; then cp "$MINGW_PREFIX/bin/$n" "$D/bin/"; todo="$todo$D/bin/$n
+"; fi
+    done
+  done
+  ls "$D/bin"
   strip "$D/bin/ddak.exe"
   (cd dist && zip -qr "$NAME.zip" "$NAME");;
 esac
