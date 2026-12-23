@@ -1,5 +1,6 @@
 // Entry points used by LLVM-generated code.
 #include "port.h"
+#include <cstdlib>
 #include "runtime.h"
 
 extern "C" void ddak_call_idx(Ctx* c, int64_t i, Slot* args) { ddakCall(c, c->prog->funcs[i], args); }

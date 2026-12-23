@@ -5,6 +5,7 @@
 #include "common.h"
 #include "port.h"
 #include "runtime.h"
+#include <cstdlib>
 #include <algorithm>
 #include <filesystem>
 #include <iostream>

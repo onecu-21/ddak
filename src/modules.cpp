@@ -1,6 +1,8 @@
 // Built-in modules. Each prelude is Ddak source; functions without a body are the natives below.
 #include "port.h"
 #include "runtime.h"
+#include <cerrno>
+#include <cstdlib>
 #include <algorithm>
 #include <atomic>
 #include <chrono>

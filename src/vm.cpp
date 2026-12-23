@@ -1,6 +1,8 @@
 // Bytecode interpreter plus the helper table shared with LLVM-generated code.
 #include "port.h"
 #include "runtime.h"
+#include <cerrno>
+#include <cstdlib>
 #include <utility>
 #include <algorithm>
 #include <climits>

@@ -2,6 +2,10 @@
 // Simple operations are inlined; everything else calls the VM's helper table, so all modes behave the same.
 #include "backend.h"
 #include "port.h"
+#include <cstdlib>
+#include <algorithm>
+#include <memory>
+#include <utility>
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/LegacyPassManager.h>

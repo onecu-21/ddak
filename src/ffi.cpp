@@ -1,6 +1,10 @@
 // C/C++ interop plugin: clang::Interpreter parses the headers, tells us expression types and compiles the wrappers.
 #include "ffi.h"
 #include "port.h"
+#include <cstdlib>
+#include <algorithm>
+#include <memory>
+#include <utility>
 #include <cstring>
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/Decl.h>

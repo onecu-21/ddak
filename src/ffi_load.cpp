@@ -1,6 +1,7 @@
 // Finds the clang plugin and holds the C++ glue shared by the interpreter and `ddak build`.
 #include "ffi.h"
 #include "port.h"
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 

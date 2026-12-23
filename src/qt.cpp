@@ -1,5 +1,6 @@
 // qt module: Qt Widgets. Loaded only when a program imports qt.
 #include "runtime.h"
+#include <algorithm>
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>

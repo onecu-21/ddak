@@ -1,6 +1,8 @@
 // Heap objects, printing, serialization, native registry.
 #include "port.h"
 #include "runtime.h"
+#include <cstdlib>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>

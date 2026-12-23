@@ -3,6 +3,8 @@
 #include "packages.h"
 #include "parser.h"
 #include "port.h"
+#include <cerrno>
+#include <cstdlib>
 #include <algorithm>
 #include <cmath>
 #include <cstring>

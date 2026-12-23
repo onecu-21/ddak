@@ -1,5 +1,8 @@
 // Methods of string, vector, map and json, plus the global functions.
 #include "runtime.h"
+#include <cerrno>
+#include <cstdlib>
+#include <utility>
 #include <algorithm>
 #include <numeric>
 #include <random>

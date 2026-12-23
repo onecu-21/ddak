@@ -1,5 +1,6 @@
 // webview module: the system WebKitGTK view, with Ddak functions callable from JavaScript.
 #include "runtime.h"
+#include <utility>
 #include <deque>
 #include <filesystem>
 #include <gtk/gtk.h>

@@ -1,5 +1,7 @@
 // bigint: integers of any size, on top of GMP. Values never change once made, so copies share them; zero is nullptr.
 #include "runtime.h"
+#include <cstdlib>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <gmp.h>

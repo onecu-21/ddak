@@ -1,6 +1,8 @@
 // gui module, on the Qt of qt.cpp. The code in gui.window(...) { } runs from the top after every event. Each statement asks
 // for its widget: one made by the same statement in an earlier run is used again, and what was not asked for goes away.
 #include "runtime.h"
+#include <algorithm>
+#include <utility>
 #include <QAbstractButton>
 #include <QApplication>
 #include <QBoxLayout>

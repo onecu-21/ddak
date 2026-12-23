@@ -94,7 +94,7 @@
             Invoke-Bash 'pacman -Syuu --noconfirm'  # may end the shell when it updates itself, so once more
             $pk = ($cxx, 'cmake', 'ninja', 'pkgconf', 'llvm', 'gc', 'gmp', 'curl', 'openssl', 'sqlite3', 'qt6-base' | ForEach-Object { "$pre-$_" }) -join ' '
             Invoke-Bash "pacman -Syu --noconfirm --needed zip $pk"
-            Invoke-Bash 'cp -r "$(cygpath -u "$DDAK_SRC")" /tmp/ddak && cd /tmp/ddak && rm -rf build dist && cmake -S . -B build -G Ninja -DDDAK_LLVM_VERSION= && ninja -C build && tools/package.sh build && cp -r dist/ddak-windows-*/ "$(cygpath -u "$DDAK_OUT")"'
+            Invoke-Bash 'cp -r "$(cygpath -u "$DDAK_SRC")" /tmp/ddak && cd /tmp/ddak && rm -rf build dist && cmake -S . -B build -G Ninja -DDDAK_LLVM_VERSION= && ninja -k 0 -C build && tools/package.sh build && cp -r dist/ddak-windows-*/ "$(cygpath -u "$DDAK_OUT")"'
         } finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
         $new = Join-Path $tmp 'out'
         & (Join-Path $new 'bin\ddak.exe') --version | Out-Null

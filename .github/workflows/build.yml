@@ -196,6 +196,18 @@ jobs:
         run: |
           & .\tools\try-windows.ps1
 
+  # What users get right now: the published release through the published script
+  install-released:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - shell: cmd
+        run: powershell -c "irm https://raw.githubusercontent.com/${{ github.repository }}/main/install.ps1 | iex"
+      - shell: pwsh
+        run: |
+          & .\tools\try-windows.ps1
+
   install-windows-arm:
     runs-on: windows-11-arm
     timeout-minutes: 60

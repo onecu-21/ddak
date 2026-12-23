@@ -1,6 +1,7 @@
 // Single OS thread, stackful goroutines, channels, select, wait_group, mutex.
 #include "port.h"
 #include "runtime.h"
+#include <cstdlib>
 #include <algorithm>
 #include <cerrno>
 #include <chrono>

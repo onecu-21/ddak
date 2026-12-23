@@ -1,4 +1,6 @@
 #include "port.h"
+#include <cstdlib>
+#include <cstdio>
 #include <cerrno>
 #include <algorithm>
 #include <csetjmp>
