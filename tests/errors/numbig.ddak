@@ -1,0 +1,2 @@
+// number(x)나 bigint(x)로
+int main() { number a = 1; bigint b = 2; cout << a + b << endl; }

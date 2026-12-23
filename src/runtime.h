@@ -18,7 +18,8 @@ enum class K : uint8_t {
     Error,   // nullptr or an immutable Str*
     ULong,   // unsigned 64-bit; every other integer type is Int with a width and keeps its value in the signed slot
     Set, Enum, Stream,
-    BigInt   // immutable, nullptr is 0; see bigint.cpp
+    BigInt,  // immutable, nullptr is 0; see bigint.cpp
+    Number   // an integer or a double, 0 is 0; see number.cpp
 };
 
 struct Type {
@@ -223,7 +224,19 @@ double bigToD(Slot s);
 bool bigFromD(double d, Slot* out);                  // false for inf and nan
 bool bigToI(Slot s, Type* t, int64_t* out);          // false when t cannot hold it
 Slot bigAdd(Slot a, Slot b);
-struct NumFmt { char conv = 'g'; int prec = 6; };
+inline Slot numFix(int64_t v) { Slot s; s.i = v ? (int64_t)((uint64_t)v << 1 | 1) : 0; return s; }  // for |v| < 2^62
+Slot numFromI(int64_t v, bool uns);
+Slot numFromD(double d);
+bool numConst(double d, Slot* out);                  // false when the value cannot be written into the bytecode
+bool numParse(const std::string& s, Slot* out);
+double numToD(Slot s);
+bool numIsInt(Slot s, int64_t* out);
+int numCmp(Slot a, Slot b);
+bool numEq(Slot a, Slot b);
+size_t numHash(Slot s);
+std::string numKey(Slot s);                          // the same for equal numbers
+Slot numAdd(Slot a, Slot b);
+struct NumFmt { char conv = 'g'; int prec = 6; bool set = false; };  // set: setprecision was used
 extern NumFmt gNumFmt;  // how display() writes doubles
 bool deepEq(Type* t, Slot a, Slot b);
 std::string display(Type* t, Slot s, bool nested = false);

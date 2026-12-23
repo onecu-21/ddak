@@ -1,0 +1,84 @@
+import json;
+import math;
+
+struct Item { string name; number price; };
+memo number fib(number n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+string which(int x) { return "int"; }
+string which(double x) { return "double"; }
+string which(number x) { return "number"; }
+string dbl(int x) { return "int"; }
+string dbl(double x) { return "double"; }
+number half(number x) { return x / 2; }
+
+int main() {
+    number a = 7;
+    cout << a << " " << a / 2 << " " << a / 7 << " " << a * 0.5 << " " << a * 0.5 + 0.5 << endl;
+    a = 0.5;
+    a += 0.5;
+    cout << a << " " << is_int(a) << is_int(a / 3) << endl;
+    cout << number(0.1) + 0.2 << " " << number(1234567.5) << " " << number(1) / 3 << " " << setprecision(3) << number(1) / 3 << setprecision(6) << endl;
+    cout << fixed << setprecision(2) << number(3) << " " << number(2.345) << endl;
+    cout << defaultfloat;
+    number z;
+    cout << z << " " << !z << " " << (z ? 1 : 0) << " " << (number(0.25) && true) << endl;
+
+    // exact up to 64 bits, a double past that
+    number big = LLONG_MAX;
+    cout << big << " " << big - 1 << " " << big + 1 << " " << number(LLONG_MIN) << " " << -number(LLONG_MIN) << endl;
+    cout << pow(number(3), 39) << " " << pow(number(3), 60) << " " << pow(number(2), -1) << " " << pow(number(2), 0.5) << endl;
+    cout << (number(9007199254740993) == 9007199254740992.0) << (number(9007199254740993) > 9007199254740992.0) << (number(2) == 2.0) << (number(1) < 1.5) << (number(2) != 2) << endl;
+    cout << number(1e300) * 1e10 << " " << number(1e-300) << " " << number(math::nan) << " " << (number(math::nan) == math::nan) << (number(math::nan) != 1) << (number(1) <= math::nan) << endl;
+    cout << number(ULLONG_MAX) << " " << number(3000000000) * 2 << endl;
+
+    // both ways without a cast; the fraction is dropped like in C++
+    int i = number(7) / 2;
+    double d = number(7) / 2;
+    long long l = big;
+    i += number(1.5);
+    cout << i << " " << d << " " << l << " " << (int)number(-2.9) << " " << (number)3 / 2 << endl;
+    cout << number("42") << " " << number(" -2.50 ") << " " << number("1e3") << " " << number("99999999999999999999") << " " << number("0xff") << endl;
+    cout << bigint(number(1e18)) * 10 << " " << number(bigint(10)) / 4 << " " << bigint(number(2.9)) << endl;
+
+    cout << number(7) % 3 << " " << number(-7) % 3 << " " << number(7.5) % 2 << " " << -a << " " << +a << endl;
+    cout << floor(number(2.7)) << ceil(number(2.1)) << round(number(2.5)) << " " << abs(number(-2.5)) << " " << sqrt(number(16)) << " " << max(number(2), 2.5) << min(3, number(1.5)) << " " << clamp(number(9), 0, 7.5) << endl;
+    number s = sqrt(16);
+    cout << is_int(s) << " " << is_int(math::sqrt(number(2)) * number(1)) << endl;
+    a++; ++a; a--; a -= 0.25; a *= 4; a /= 7;
+    cout << a << " " << a++ << " " << a << endl;
+    for (number x = 0; x < 1; x += 0.25) cout << x << " ";
+    cout << endl;
+
+    vector<number> v = {3, 1.5, -2, 1e20, 0.5, 2};
+    sort(v);
+    cout << v << " " << sum(v) - 1e20 << " " << accumulate(v, 0) << " " << find(v, 1.5) << " " << v[max_element(v)] << " " << v[number(1)] << endl;
+    vector<number> w(4);
+    iota(w, 0.5);
+    partial_sum(w);
+    cout << w << " " << count(w, 2) << endl;
+    map<number, string> m;
+    m[1] = "one"; m[1.0] += "!"; m[0.5] = "half"; m[number(3) / 2] = "x"; m[1.5] += "y";
+    cout << m << " " << m[number(2) / 2] << endl;
+    unordered_map<number, int> h;
+    h[0.5 + 0.5]++; h[1]++; h[LLONG_MAX]++; h[big]++; h[2.5]++; h[number(5) / 2]++;
+    cout << h.size() << h[1] << h[big] << h[2.5] << endl;
+    cout << which(1) << which(1.5) << which(a) << dbl(a) << half(3) << endl;
+    cout << fib(90) << endl;
+
+    Item it = {"tea", 4.5};
+    json::Value j = it;
+    json::Value k = json::parse("{\"name\": \"pen\", \"price\": 12}");
+    Item it2 = k;
+    cout << json::dump(j) << it2 << json::dump(it2) << endl;
+    number jn = k["price"];
+    cout << jn / 5 << " " << json::dump(json::parse("[1, 2.5]")) << endl;
+
+    number p, q;
+    cin >> p >> q;
+    cout << p << " " << q << " " << p + q << " " << to_string(q) << " " << q:8.3 << endl;
+
+    number total = 0;
+    for (int t = 0; t < 1000; t++) total += t * 0.5;
+    cout << total << " " << is_int(total) << endl;
+    int number = 5;  // still usable as a name
+    cout << (number) - 1 << " " << (number) * 2 << endl;
+}

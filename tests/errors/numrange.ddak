@@ -1,0 +1,2 @@
+// int 범위를 벗어났습니다
+int main() { number a = 3000000000; int b = a; cout << b << endl; }

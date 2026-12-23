@@ -1,0 +1,2 @@
+// 정수에만 쓸 수 있습니다
+int main() { number a = 1; cout << (a & 1) << endl; }

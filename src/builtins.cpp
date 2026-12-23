@@ -219,7 +219,7 @@ NATIVE("algo.sort") {
     Type* e = v->t->elem;
     Slot *b = v->data + a[1].i, *n = v->data + a[2].i;
     if (e->isObj()) sortBy(v, a[1].i, a[2].i, [&](Slot x, Slot y) { return less(e, x, y); });
-    else if (e->k == K::Double || e->k == K::ULong || e->k == K::BigInt) std::sort(b, n, [&](Slot x, Slot y) { return less(e, x, y); });
+    else if (e->k == K::Double || e->k == K::ULong || e->k == K::BigInt || e->k == K::Number) std::sort(b, n, [&](Slot x, Slot y) { return less(e, x, y); });
     else std::sort(b, n, [](Slot x, Slot y) { return x.i < y.i; });
 }
 NATIVE("algo.sort2") {
@@ -328,7 +328,7 @@ NATIVE("algo.iota") {
     Vec* v = span(c, a);
     Type* e = v->t->elem;
     int64_t n = 0;
-    EACH(i) { if (e->k == K::Double) v->data[i].d = a[3].d + (double)n; else if (e->k == K::BigInt) v->data[i] = bigAdd(a[3], bigFrom(n, false)); else v->data[i].i = wrapInt((int64_t)((uint64_t)a[3].i + (uint64_t)n), e->wrap()); n++; }
+    EACH(i) { if (e->k == K::Double) v->data[i].d = a[3].d + (double)n; else if (e->k == K::BigInt) v->data[i] = bigAdd(a[3], bigFrom(n, false)); else if (e->k == K::Number) v->data[i] = numAdd(a[3], numFix(n)); else v->data[i].i = wrapInt((int64_t)((uint64_t)a[3].i + (uint64_t)n), e->wrap()); n++; }
 }
 NATIVE("algo.partial_sum") {
     Vec* v = span(c, a);
@@ -336,6 +336,7 @@ NATIVE("algo.partial_sum") {
     for (int64_t i = a[1].i + 1; i < a[2].i; i++) {
         if (e->k == K::Double) { double d = v->data[i].d + v->data[i - 1].d; v->data[i].d = e->bits == 32 ? (float)d : d; }
         else if (e->k == K::BigInt) v->data[i] = bigAdd(v->data[i], v->data[i - 1]);
+        else if (e->k == K::Number) v->data[i] = numAdd(v->data[i], v->data[i - 1]);
         else v->data[i].i = wrapInt((int64_t)((uint64_t)v->data[i].i + (uint64_t)v->data[i - 1].i), e->wrap());
     }
 }
@@ -349,6 +350,7 @@ NATIVE("algo.accumulate") {  // a[3] = initial value, a[4] = its type
         EACH(i) if (e->k == K::Char) { char ch = (char)v->data[i].i; strAppend(o, &ch, 1); } else { auto* x = (Str*)v->data[i].p; strAppend(o, x->data, x->len); }
         s.p = o;
     } else if (t->k == K::BigInt) EACH(i) s = bigAdd(s, e->k == K::BigInt ? v->data[i] : bigFrom(v->data[i].i, e->k == K::ULong));
+    else if (t->k == K::Number) EACH(i) s = numAdd(s, e->k == K::Number ? v->data[i] : e->k == K::Double ? numFromD(v->data[i].d) : numFromI(v->data[i].i, e->k == K::ULong));
     else if (t->k == K::Double) EACH(i) { s.d += e->k == K::Double ? v->data[i].d : e->k == K::ULong ? (double)(uint64_t)v->data[i].i : (double)v->data[i].i; if (t->bits == 32) s.d = (float)s.d; }
     else if (e->k == K::Double) EACH(i) s.i = wrapInt((int64_t)((double)s.i + v->data[i].d), t->wrap());  // like C++, the initial value decides the type
     else { EACH(i) s.i = (int64_t)((uint64_t)s.i + (uint64_t)v->data[i].i); s.i = wrapInt(s.i, t->wrap()); }
@@ -659,6 +661,7 @@ JsonVal* toJson(Type* t, Slot s) {
         case K::Enum: v = jnew(JsonVal::Num); v->i = s.i; v->d = (double)s.i; v->isInt = true; return v;
         case K::Set: v = jnew(JsonVal::Arr); onMap(s.p, [&](auto& m) { for (auto& kv : m) v->arr.push_back(toJson(t->key, kv.first)); }); return v;
         case K::Double: v = jnew(JsonVal::Num); v->d = s.d; return v;
+        case K::Number: v = jnew(JsonVal::Num); v->isInt = numIsInt(s, &v->i); v->d = numToD(s); return v;
         case K::Char: v = jnew(JsonVal::Str); { char ch = (char)s.i; v->s = mkStr(&ch, 1); } return v;
         case K::String: v = jnew(JsonVal::Str); v->s = (Str*)deepCopy(t, s).p; return v;
         case K::Vector: v = jnew(JsonVal::Arr); for (int64_t i = 0; i < ((Vec*)s.p)->len; i++) v->arr.push_back(toJson(t->elem, ((Vec*)s.p)->data[i])); return v;
@@ -685,6 +688,7 @@ Slot fromJson(Ctx* c, Type* t, JsonVal* v) {
         case K::BigInt: { if (v->t != JsonVal::Num) bad(); if (v->isInt) return bigFrom(v->i, false); Slot b = SI(0); if (v->s ? !bigParse(toStd(SP(v->s)), &b) : v->d != std::floor(v->d) || !bigFromD(v->d, &b)) bad(); return b; }
         case K::ULong: if (v->t != JsonVal::Num) bad(); if (v->s) { Slot b; int64_t n; if (!bigParse(toStd(SP(v->s)), &b) || !bigToI(b, t, &n)) rtError(c, "json 숫자 " + toStd(SP(v->s)) + "은(는) " + t->str() + " 범위를 벗어났습니다"); return SI(n); } return SI(v->isInt ? v->i : (int64_t)(uint64_t)v->d);
         case K::Set: { if (v->t != JsonVal::Arr) bad(); Slot o = defaultVal(t); for (auto* x : v->arr) { Slot e = fromJson(c, t->key, x); onMap(o.p, [&](auto& m) { m.emplace(e, SI(0)); }); } return o; }
+        case K::Number: if (v->t != JsonVal::Num) bad(); return v->isInt ? numFromI(v->i, false) : numFromD(v->d);
         case K::Double: if (v->t != JsonVal::Num) bad(); return SD(t->bits == 32 ? (float)v->d : v->d);
         case K::String: if (v->t != JsonVal::Str) bad(); return SP(mkStr(v->s->data, v->s->len));
         case K::Vector: { if (v->t != JsonVal::Arr) bad(); Vec* o = mkVec(t, 0); for (auto* x : v->arr) vecPush(o, fromJson(c, t->elem, x)); return SP(o); }

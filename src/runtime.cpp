@@ -22,6 +22,7 @@ std::string Type::str() const {
         case K::Double: return bits == 32 ? "float" : "double";
         case K::String: return "string";
         case K::BigInt: return "bigint";
+        case K::Number: return "number";
         case K::Vector:
             if (order) return name + "<" + elem->str() + ", vector<" + elem->str() + ">, " + (order == 1 ? "greater<" + elem->str() + ">" : cmpT->str()) + ">";
             return (name.empty() ? "vector" : name) + "<" + elem->str() + ">";
@@ -86,6 +87,7 @@ int slotCmp(Type* t, Slot x, Slot y) {
         case K::Double: return slotLess(t, x, y) ? -1 : slotLess(t, y, x);
         case K::ULong: return (uint64_t)x.i < (uint64_t)y.i ? -1 : x.i != y.i;
         case K::BigInt: return bigCmp(x, y);
+        case K::Number: return numCmp(x, y);
         default: return x.i < y.i ? -1 : x.i > y.i;
     }
 }
@@ -94,7 +96,7 @@ bool slotLess(Type* t, Slot x, Slot y) {
         case K::Double: return x.d < y.d || (y.d != y.d && x.d == x.d);  // NaN goes last, so the order stays consistent
         case K::ULong: return (uint64_t)x.i < (uint64_t)y.i;
         case K::Struct: if (t->lessFn >= 0) return userCmp(t->lessFn, t, x, y); [[fallthrough]];
-        case K::String: case K::Vector: case K::BigInt: return slotCmp(t, x, y) < 0;
+        case K::String: case K::Vector: case K::BigInt: case K::Number: return slotCmp(t, x, y) < 0;
         default: return x.i < y.i;
     }
 }
@@ -112,6 +114,7 @@ static size_t hashOf(Type* t, Slot s) {
     switch (t->k) {
         case K::String: return std::hash<std::string_view>()({((Str*)s.p)->data, (size_t)((Str*)s.p)->len});
         case K::BigInt: return bigHash(s);
+        case K::Number: return numHash(s);
         case K::Double: return s.d == 0 ? 0 : std::hash<double>()(s.d);
         case K::Vector: { size_t h = 1; for (int64_t i = 0; i < ((Vec*)s.p)->len; i++) h = mix(h, hashOf(t->elem, ((Vec*)s.p)->data[i])); return h; }
         case K::Struct: { size_t h = 2; for (size_t i = 0; i < t->fields.size(); i++) h = mix(h, hashOf(t->fields[i], ((StructObj*)s.p)->f[i])); return h; }
@@ -222,6 +225,7 @@ bool deepEq(Type* t, Slot a, Slot b) {
     switch (t->k) {
         case K::Double: return a.d == b.d;
         case K::BigInt: return bigCmp(a, b) == 0;
+        case K::Number: return numEq(a, b);
         case K::String: {
             auto *x = (Str*)a.p, *y = (Str*)b.p;
             return x->len == y->len && std::memcmp(x->data, y->data, x->len) == 0;
@@ -257,6 +261,15 @@ std::string display(Type* t, Slot s, bool nested) {
         case K::Int: return std::to_string(s.i);
         case K::ULong: return std::to_string((uint64_t)s.i);
         case K::BigInt: return bigStr(s);
+        case K::Number: {  // whole numbers in full; fixed and scientific treat every number alike
+            if (int64_t v; numIsInt(s, &v) && gNumFmt.conv == 'g') return std::to_string(v);
+            static Type real{K::Double};
+            NumFmt old = gNumFmt;
+            if (old.conv == 'g' && !old.set) gNumFmt.prec = 15;
+            std::string o = display(&real, SD(numToD(s)));
+            gNumFmt = old;
+            return o;
+        }
         case K::Double: {
             char f[] = {'%', '.', '*', gNumFmt.conv, 0}, big[512];
             snprintf(big, sizeof big, f, std::min(gNumFmt.prec, 100), s.d);

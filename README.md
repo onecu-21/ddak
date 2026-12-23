@@ -20,7 +20,7 @@ auto [text, err] = os::read("a.txt");
 if (err) cout << err << endl;
 ```
 
-자료구조, 생성자, 연산자 오버로딩, `switch`, 숫자 타입은 C++과 같다. 크기 제한이 없는 정수 `bigint`도 있다. 수학 함수는 `import math;`. 예제는 [examples/dijkstra.ddak](examples/dijkstra.ddak).
+자료구조, 생성자, 연산자 오버로딩, `switch`, 숫자 타입은 C++과 같다. 크기 제한이 없는 정수 `bigint`와, 정수와 실수를 오가는 `number`도 있다. 수학 함수는 `import math;`. 예제는 [examples/dijkstra.ddak](examples/dijkstra.ddak).
 
 ## 빌드
 

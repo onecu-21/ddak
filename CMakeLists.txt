@@ -11,7 +11,7 @@ find_package(LLVM 19.1 REQUIRED CONFIG)
 find_package(PkgConfig REQUIRED)
 
 # Runtime: also linked into programs made by `ddak build`
-add_library(ddakrt STATIC src/runtime.cpp src/bigint.cpp src/sched.cpp src/vm.cpp src/builtins.cpp src/entry.cpp src/modules.cpp src/net.cpp)
+add_library(ddakrt STATIC src/runtime.cpp src/bigint.cpp src/number.cpp src/sched.cpp src/vm.cpp src/builtins.cpp src/entry.cpp src/modules.cpp src/net.cpp)
 # These two must not be inlined across stack switches.
 set_source_files_properties(src/sched.cpp PROPERTIES COMPILE_OPTIONS "-fno-ipa-cp;-fno-stack-protector")
 

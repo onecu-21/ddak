@@ -96,6 +96,7 @@ static bool readValue(Type* t, Slot* dst) {
             return true;
         }
         case K::BigInt: if (!readNumber(s, false)) { if (!s.empty() || inPeek() >= 0) dst->i = 0; return false; } return bigParse(s, dst);
+        case K::Number: if (!readNumber(s, true)) { if (!s.empty() || inPeek() >= 0) dst->i = 0; return false; } return numParse(s, dst);
         case K::Double: if (!readNumber(s, true)) { if (!s.empty() || inPeek() >= 0) dst->d = 0; return false; } dst->d = strtod(s.c_str(), nullptr); if (t->bits == 32) dst->d = (float)dst->d; return true;
         case K::Bool: if (!readNumber(s, false)) return false; dst->i = strtoll(s.c_str(), nullptr, 10) != 0; return true;
         case K::Char: {
@@ -221,6 +222,7 @@ void ddakCall(Ctx* c, Function* f, Slot* R) {
         std::string key;
         for (int i = 0; i < f->nparams; i++) {
             if (f->paramKinds[i] == K::String) { auto* s = (Str*)R[i].p; key.append((char*)&s->len, 8); key.append(s->data, s->len); }
+            else if (f->paramKinds[i] == K::Number) key += numKey(R[i]);
             else if (f->paramKinds[i] == K::BigInt) key += bigStr(R[i], 62) + ' ';
             else key.append((char*)&R[i], 8);
         }
@@ -419,7 +421,7 @@ NATIVE("ostream.manip") {  // (stream, which, value)
         case MGeneral: o.num.conv = 'g'; break;
         case MFixed: o.num.conv = 'f'; break;
         case MSci: o.num.conv = 'e'; break;
-        case MPrec: o.num.prec = (int)std::clamp<int64_t>(v, 0, 100); break;
+        case MPrec: o.num.prec = (int)std::clamp<int64_t>(v, 0, 100); o.num.set = true; break;
         case MWidth: o.width = (int)std::clamp<int64_t>(v, 0, 1 << 20); break;
         case MFill: o.fill = (char)v; break;
         case MLeft: o.left = true; break;
@@ -444,7 +446,7 @@ H(PRINT) {
         std::string w = f.substr(0, dot);
         bool zero = w.size() > 1 && w[0] == '0';
         size_t width = w.empty() ? 0 : std::stoul(w);
-        if (dot != std::string::npos && t->k == K::Double) gNumFmt = {'f', std::min(60, atoi(f.c_str() + dot + 1))};
+        if (dot != std::string::npos && (t->k == K::Double || t->k == K::Number)) gNumFmt = {'f', std::min(60, atoi(f.c_str() + dot + 1))};
         s = display(t, R[a]);
         gNumFmt = {};
         size_t dw = dispWidth(s);

@@ -43,6 +43,14 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
   - `abs` `min` `max` `gcd` `lcm` `sqrt`(정수 제곱근) `pow(b, e)` `pow(b, e, m)`(나머지 거듭제곱)
   - 정수는 자동으로 `bigint`가 됨. 반대는 `(long long)x`로 직접 바꾸고, 범위를 벗어나면 에러. `double`과는 섞어 계산할 수 없음
   - `vector` `map` `set`의 원소, `sort` `sum`, `json`(자릿수 그대로), `memo`에도 씀. C/C++로는 못 넘김
+- [확정] `number`: 정수와 실수를 오가는 숫자 하나
+  - [제안] 값으로 정해짐: 64비트에 들어가는 정수면 정확한 정수, 아니면 `double`. `0.5 + 0.5`는 다시 정수 `1`
+  - [제안] `/`는 진짜 나눗셈: `number(6) / 2`는 `3`, `number(7) / 2`는 `3.5`. `7 / 2`는 두 쪽 다 `int`라서 C++처럼 `3`
+  - [제안] 0으로 나누면 에러. 64비트를 넘으면 `double`이 됨 (정확해야 하면 `bigint`)
+  - [제안] `int` `double` 등과는 양쪽으로 자동 변환. 정수 타입으로 갈 때 소수점 아래는 버리고, 범위를 벗어나면 에러. `bigint`와는 직접 변환
+  - [제안] 비교는 정확함: `number(9007199254740993) != 9007199254740992.0`
+  - [제안] 출력은 정수면 전부, 실수면 유효숫자 15자리. `fixed`, `setprecision`을 쓰면 그대로 따름
+  - [제안] `is_int(x)`, `number("3.5")`, `floor` `ceil` `round` `abs` `pow` `min` `max`는 결과도 `number`. 비트 연산은 없음
 - `using ll = long long;`, `typedef`, `(int)x`, `int(x)`, `static_cast<int>(x)`
 
 ## struct와 함수 [확정: C++과 같음]

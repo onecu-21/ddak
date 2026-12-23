@@ -85,6 +85,8 @@ struct Parser {
         if (k > p) return t[k].is(")");
         std::string n = cur().text;
         if (cur().is("std") && peek().is("::")) { k += 2; n = t[k].text; }
+        // number is also a likely variable name, so (number) - 1 stays a subtraction
+        if (n == "number" && !typeNames.count(n) && k + 2 < t.size()) { auto& x = t[k + 2]; return t[k + 1].is(")") && (x.kind == Tk::Ident || x.kind == Tk::Int || x.kind == Tk::Float || x.kind == Tk::Str || x.is("(")); }
         return cur().kind == Tk::Ident && (known.count(n) || typeNames.count(n)) && t[std::min(k + 1, t.size() - 1)].is(")");
     }
     ExprP castTo(TypeP ty, ExprP x, Pos pos) {

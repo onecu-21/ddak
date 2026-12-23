@@ -1,0 +1,2 @@
+// "1.2.3"는 숫자로
+int main() { cout << number("1.2.3") << endl; }
