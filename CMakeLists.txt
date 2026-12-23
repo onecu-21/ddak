@@ -6,7 +6,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
-add_compile_options(-Wall)
+add_compile_options(-Wall -fsigned-char)  # char has no sign on arm64 Linux
 set(DDAK_LLVM_VERSION 19.1 CACHE STRING "LLVM to build with; the C++ interop needs 19")
 find_package(LLVM ${DDAK_LLVM_VERSION} REQUIRED CONFIG)
 find_package(PkgConfig REQUIRED)

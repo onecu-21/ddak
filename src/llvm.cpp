@@ -407,7 +407,7 @@ int buildNative(Compiled& c, const std::string& outArg) {
         for (int i = 0; i < c.ffiCount; i++) f << "  ddak_reg_native(\"ffi:" << i << "\", ddak_ffi_" << i << ");\n";
         f << "} } ddakReg;\n";
         f.close();
-        if (runCommand({"clang++", "-std=c++20", "-O2", "-w", "-fPIC", "-I", fs::absolute(gArgs[0]).parent_path().string(), "-c", src, "-o", o})) return 1;
+        if (runCommand({"clang++", "-std=c++20", "-fsigned-char", "-O2", "-w", "-fPIC", "-I", fs::absolute(gArgs[0]).parent_path().string(), "-c", src, "-o", o})) return 1;
         cmd.push_back(o);
     }
 #ifdef __APPLE__

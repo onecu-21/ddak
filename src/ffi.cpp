@@ -38,7 +38,7 @@ struct Impl : FFI {
         llvm::InitializeNativeTarget();
         llvm::InitializeNativeTargetAsmPrinter();
         IncrementalCompilerBuilder b;
-        static std::vector<std::string> keep = {"-std=c++20", "-w", "-O1", "-fno-strict-aliasing" /* clang 19.1.1 crashes while making TBAA data */, "-I" + (dir.empty() ? "." : dir), "-resource-dir", DDAK_CLANG_RESOURCE};
+        static std::vector<std::string> keep = {"-std=c++20", "-fsigned-char", "-w", "-O1", "-fno-strict-aliasing" /* clang 19.1.1 crashes while making TBAA data */, "-I" + (dir.empty() ? "." : dir), "-resource-dir", DDAK_CLANG_RESOURCE};
         if (auto own = exePath().parent_path() / "../lib/ddak/clang"; std::filesystem::exists(own)) keep.back() = own.string();  // a downloaded ddak
 #ifdef __APPLE__
         if (FILE* f = popen("xcrun --show-sdk-path 2>/dev/null", "r")) {
