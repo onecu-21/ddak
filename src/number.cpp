@@ -3,7 +3,10 @@
 //
 // In a Slot: 0 is zero, ...1 an integer of 63 bits, ..10 a double with a common exponent (Ruby's flonum), anything else a Box.
 #include "runtime.h"
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace {
@@ -30,6 +33,25 @@ inline Slot packD(double d) {
     Slot s;
     return flonum(d, &s) ? s : box(false, SD(d));
 }
+// 0.1 + 0.2 is 0.30000000000000004 in binary: it would print as 0.3 and not be equal to 0.3. When a result is within the
+// rounding error of a decimal of at most 13 digits, it is that decimal. Everything else (1.0 / 3) keeps all its bits.
+// m: the largest magnitude that took part, which is what the size of the error depends on.
+double tidy(double x, double m) {
+    static const double P[] = {1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
+                               1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+    if (!(m < 1e15 && m > 1e-290) || whole(x)) return x;
+    int d = std::max(0, 12 - (int)std::floor(std::ilogb(m) * 0.30102999566398120));
+    double r;
+    if (d <= 22) r = std::nearbyint(x * P[d]) / P[d];  // both exact, so this is the double nearest to the decimal
+    else {
+        char b[400];
+        snprintf(b, sizeof b, "%.*f", d, x);
+        r = strtod(b, nullptr);
+    }
+    return std::fabs(r - x) <= m * 0x1p-51 ? r : x;
+}
+inline Slot packT(double r) { return packD(tidy(r, std::fabs(r))); }
+inline Slot packT(double r, double x, double y) { return packD(tidy(r, std::max({std::fabs(r), std::fabs(x), std::fabs(y)}))); }
 inline N get(Slot s) {
     if (s.i & 1) return {true, s.i >> 1, 0};
     if (s.i & 2) {
@@ -107,7 +129,7 @@ std::string numKey(Slot s) {
 Slot numAdd(Slot a, Slot b) {
     if (int64_t r; (a.i & b.i & 1) && !__builtin_add_overflow(a.i - 1, b.i, &r)) return r == 1 ? SI(0) : SI(r);
     N x = get(a), y = get(b);
-    return x.isInt && y.isInt ? wide((__int128)x.i + y.i) : packD(x.real() + y.real());
+    return x.isInt && y.isInt ? wide((__int128)x.i + y.i) : packT(x.real() + y.real(), x.real(), y.real());
 }
 
 NATIVE("num.from") { a[0] = packI(a[0].i); }
@@ -153,24 +175,26 @@ NATIVE("num.add") { a[0] = numAdd(a[0], a[1]); }
 NATIVE("num.sub") {
     if (int64_t r; (a[0].i & a[1].i & 1) && !__builtin_sub_overflow(a[0].i, a[1].i - 1, &r)) { a[0].i = r == 1 ? 0 : r; return; }
     N x = get(a[0]), y = get(a[1]);
-    a[0] = x.isInt && y.isInt ? wide((__int128)x.i - y.i) : packD(x.real() - y.real());
+    a[0] = x.isInt && y.isInt ? wide((__int128)x.i - y.i) : packT(x.real() - y.real(), x.real(), y.real());
 }
 NATIVE("num.mul") {
     N x = get(a[0]), y = get(a[1]);
-    a[0] = x.isInt && y.isInt ? wide((__int128)x.i * y.i) : packD(x.real() * y.real());
+    a[0] = x.isInt && y.isInt ? wide((__int128)x.i * y.i) : packT(x.real() * y.real());
 }
 NATIVE("num.div") {  // 6 / 2 is 3, 7 / 2 is 3.5
     if (!a[1].i) rtError(c, "0으로 나눌 수 없습니다");
     N x = get(a[0]), y = get(a[1]);
-    if (!x.isInt || !y.isInt) a[0] = packD(x.real() / y.real());
+    if (!x.isInt || !y.isInt) a[0] = packT(x.real() / y.real());
     else if (y.i == -1) a[0] = wide(-(__int128)x.i);
     else if (x.i % y.i == 0) a[0] = packI(x.i / y.i);
-    else a[0] = packD((double)((long double)x.i / (long double)y.i));
+    else a[0] = packT((double)((long double)x.i / (long double)y.i));
 }
 NATIVE("num.mod") {
     if (!a[1].i) rtError(c, "0으로 나눈 나머지를 구할 수 없습니다");
     N x = get(a[0]), y = get(a[1]);
-    a[0] = x.isInt && y.isInt ? packI(y.i == -1 ? 0 : x.i % y.i) : packD(std::fmod(x.real(), y.real()));
+    if (x.isInt && y.isInt) { a[0] = packI(y.i == -1 ? 0 : x.i % y.i); return; }
+    double p = x.real(), q = p / y.real(), t = tidy(q, std::fabs(q));
+    a[0] = std::fabs(t) < 1e13 && whole(t) ? SI(0) : packT(std::fmod(p, y.real()), p, 0);  // 1 % 0.1 is 0
 }
 NATIVE("num.neg") { N x = get(a[0]); a[0] = x.isInt ? wide(-(__int128)x.i) : packD(-x.d); }
 NATIVE("num.abs") { N x = get(a[0]); if (x.isInt ? x.i < 0 : x.d < 0) a[0] = x.isInt ? wide(-(__int128)x.i) : packD(-x.d); }
@@ -189,7 +213,7 @@ NATIVE("num.pow") {
         }
         if (ok) { a[0] = packI(r); return; }
     }
-    a[0] = packD(std::pow(x.real(), y.real()));
+    a[0] = packT(std::pow(x.real(), y.real()));
 }
 NATIVE("num.eq") { a[0].i = cmp(a[0], a[1]) == 0; }
 NATIVE("num.lt") { a[0].i = cmp(a[0], a[1]) == -1; }

@@ -1,0 +1,27 @@
+// decimal arithmetic with number gives the decimal answer
+int main() {
+    number s = 0;
+    for (int i = 0; i < 10; i++) s += 0.1;
+    cout << (s == 1) << is_int(s) << (number(0.1) + 0.2 == 0.3) << (number(1.1) * 1.1 == 1.21) << (number(100.1) - 100 == 0.1) << (number(0.3) / 0.1 == 3) << endl;
+    int n = (number(0.1) + 0.7) * 10;
+    cout << n << " " << number(1) % 0.1 << " " << number(5.5) % 0.2 << " " << number(-7.5) % 2 << endl;
+    // values that are not short decimals keep their bits
+    number t = number(1) / 3, r = sqrt(number(2));
+    cout << (t == 1.0 / 3) << (t * 3 == 1) << (t + t + t == 1) << (t + t == number(2) / 3) << (r * r == 2) << endl;
+    cout << (number(1e-20) + 2e-20 == 3e-20) << (number(1) + 1e-12 != 1) << (number(1e300) * 1.5 == 1.5e300) << (number(5e-324) / 1 == 5e-324) << endl;
+    int bad = 0;
+    long long x = 1;
+    for (int i = 0; i < 50000; i++) {
+        x = x * 48271 % 2147483647;
+        int a = x % 2000001 - 1000000, b = x / 7 % 2000001 - 1000000;
+        number p = number(a) / 100, q = number(b) / 100;
+        if (p + q != number(a + b) / 100) bad++;
+        if (p - q != number(a - b) / 100) bad++;
+        if (p * q != number((long long)a * b) / 10000) bad++;
+        if (b && p * q / q != p) bad++;
+        if (p + q - q != p) bad++;
+        double u = x * 1e-9, w = u * 0.7310585786300049;   // any double: within two or so units in the last place
+        if (abs((double)(number(u) + w) - (u + w)) > 5e-16 * (u + w)) bad++;
+    }
+    cout << bad << endl;
+}
