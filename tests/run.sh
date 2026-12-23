@@ -10,11 +10,12 @@ one() {
     aot) timeout 100 $DDAK build $f -o $T/$n.exe >$T/$n 2>&1 && timeout 60 $T/$n.exe <$in >$T/$n 2>&1;;
   esac
   rc=$?
-  sed -i '/propagateSizeHints/d' $T/$n  # noise from Qt's offscreen platform
+  # Noise from Qt's offscreen platform and Mesa, and a message that newer versions of curl changed
+  sed -i "/propagateSizeHints/d; /libEGL warning/d; s/Couldn't connect to server/Could not connect to server/" $T/$n
   if [ -f $b.out ]; then [ $rc = 0 ] && diff $b.out $T/$n >$T/$n.diff && echo "ok $f" || { echo "FAIL $f (rc=$rc)"; head -20 $T/$n.diff 2>/dev/null || head -5 $T/$n; }
   else want=$(head -1 $f | cut -c4-); [ $rc = 1 ] && grep -qF -- "$want" $T/$n && echo "ok $f" || { echo "FAIL $f (rc=$rc)"; head -5 $T/$n; }; fi
 }
-export QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-offscreen}
+export NO_AT_BRIDGE=1 QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-offscreen}
 export -f one
 # SKIP: tests to leave out, as a regular expression
 ls lang/*.ddak errors/*.ddak lib/*.ddak 2>/dev/null | grep -Ev "${SKIP:-^$}" | xargs -P 12 -I{} bash -c 'one {}' >$T/log

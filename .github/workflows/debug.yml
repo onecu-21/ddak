@@ -1,0 +1,13 @@
+name: debug
+on: { push: { branches: [ports] } }
+jobs:
+  d:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update; sudo apt-get install -y gdb cmake ninja-build g++ clang-19 llvm-19-dev libclang-19-dev libgc-dev libgmp-dev libcurl4-openssl-dev libssl-dev libsqlite3-dev >/dev/null
+          cmake -S . -B build -G Ninja -DLLVM_DIR=/usr/lib/llvm-19/lib/cmake/llvm >/dev/null && ninja -C build >/dev/null
+      - run: |
+          gdb -batch -ex 'handle SIGPWR SIGXCPU nostop noprint' -ex run -ex 'bt 30' -ex 'p $sp' -ex 'x/3i $pc' -ex 'info proc mappings' --args build/ddak --no-jit tests/lang/cpp.ddak 2>&1 | tail -150 | cut -c1-250
+          for h in cmath regex sstream algorithm; do echo "import <$h>; int main() { cout << 1 << endl; }" > /tmp/$h.ddak; build/ddak /tmp/$h.ddak || echo "bad $h"; done
