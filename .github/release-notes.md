@@ -1,3 +1,8 @@
+## 0.3.0
+
+- **NumPy 같은 배열:** `import np;`. `a + b`, `a[1:3, 0]`, `a[a > 5]`, `np.matmul`, `a.sum(0)`, 난수 등. 설명은 [docs/np.md](https://github.com/onecu-21/ddak/blob/main/docs/np.md)
+- **같은 배열을 GPU에서:** `import sycl as np;`. Intel GPU에서 확인했습니다. **아래 설치 파일에는 들어 있지 않고**, Linux에서 소스로 빌드해야 합니다. NVIDIA용은 컴파일만 확인했습니다.
+
 ## 0.2.1
 
 - **한 줄 설치:** Windows는 cmd, PowerShell 5.1, PowerShell 7 어디서든 됩니다. PATH도 등록합니다.
@@ -38,6 +43,8 @@ curl -fsSL https://raw.githubusercontent.com/onecu-21/ddak/main/install.sh | sh
 |---|---|---|
 | 언어, 표준 모듈, JIT | O | O |
 | `ddak build` | g++ 필요 | MSYS2의 g++ 필요 |
+| `np` | O | O |
+| `sycl` | 소스에서 빌드 | 아직 안 됨 |
 | `gui`, `qt` | Qt 6 설치 필요 | O |
 | C/C++ `import` | g++ 필요 | 아직 안 됨 |
 | `webview` | WebKitGTK 4.1 설치 필요 | 아직 안 됨 |
