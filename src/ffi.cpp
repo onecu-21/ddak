@@ -1,5 +1,7 @@
 // C/C++ interop plugin: clang::Interpreter parses the headers, tells us expression types and compiles the wrappers.
 #include "ffi.h"
+#include "port.h"
+#include <cstring>
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/Decl.h>
 #include <clang/AST/DeclCXX.h>
@@ -38,6 +40,14 @@ struct Impl : FFI {
         IncrementalCompilerBuilder b;
         static std::vector<std::string> keep = {"-std=c++20", "-w", "-O1", "-fcolor-diagnostics", "-I" + (dir.empty() ? "." : dir), "-resource-dir", DDAK_CLANG_RESOURCE};
         keep.erase(keep.begin() + 3);
+        if (auto own = exePath().parent_path() / "../lib/ddak/clang"; std::filesystem::exists(own)) keep.back() = own.string();  // a downloaded ddak
+#ifdef __APPLE__
+        if (FILE* f = popen("xcrun --show-sdk-path 2>/dev/null", "r")) {
+            char b[1024] = "";
+            if (fgets(b, sizeof b, f)) { b[strcspn(b, "\n")] = 0; keep.push_back("-isysroot"); keep.push_back(b); }
+            pclose(f);
+        }
+#endif
         std::vector<const char*> args;
         for (auto& s : keep) args.push_back(s.c_str());
         b.SetCompilerArgs(args);

@@ -1,6 +1,7 @@
 // Bytecode -> LLVM IR. The same translation serves the JIT (ORC) and `ddak build`.
 // Simple operations are inlined; everything else calls the VM's helper table, so all modes behave the same.
 #include "backend.h"
+#include "port.h"
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/LegacyPassManager.h>
@@ -13,12 +14,11 @@
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/TargetParser/Host.h>
+#include <llvm/Config/llvm-config.h>
 #include <climits>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <sys/wait.h>
-#include <unistd.h>
 
 void ddakJitSymbols(void (*def)(void*, const char*, void*), void* u);
 
@@ -303,10 +303,17 @@ void compileAll(::Function* f) {
         auto die = [](Error e) { std::cerr << "JIT를 쓸 수 없어 VM으로 계속합니다: " << toString(std::move(e)) << "\n"; };
         auto jtmb = orc::JITTargetMachineBuilder::detectHost();
         if (!jtmb) { die(jtmb.takeError()); goto out; }
+#ifdef _WIN32
+        jtmb->setCodeModel(CodeModel::Large);  // the runtime may be further than 2 GB away
+#endif
         auto tm = jtmb->createTargetMachine();
         if (!tm) { die(tm.takeError()); goto out; }
         mod->setDataLayout((*tm)->createDataLayout());
+#if LLVM_VERSION_MAJOR >= 21
+        mod->setTargetTriple((*tm)->getTargetTriple());
+#else
         mod->setTargetTriple((*tm)->getTargetTriple().str());
+#endif
         Gen g(*mod, gProg);
         if (verifyModule(*mod, &errs())) { std::cerr << "내부 오류: 잘못된 LLVM IR\n"; goto out; }
         optimize(*mod, tm->get());
@@ -331,16 +338,6 @@ out:
     if (!f->native) f->jitFailed = true;
 }
 
-int shell(const std::vector<std::string>& cmd) {
-    std::vector<char*> av;
-    for (auto& s : cmd) av.push_back(const_cast<char*>(s.c_str()));
-    av.push_back(nullptr);
-    pid_t p = fork();
-    if (!p) { execvp(av[0], av.data()); std::cerr << "실행할 수 없습니다: " << cmd[0] << "\n"; _exit(127); }
-    int st = 0;
-    waitpid(p, &st, 0);
-    return WIFEXITED(st) ? WEXITSTATUS(st) : 1;
-}
 }  // namespace
 
 void enableJit() {
@@ -358,11 +355,20 @@ int buildNative(Compiled& c, const std::string& outArg) {
     LLVMContext ctx;
     Module mod("ddak", ctx);
     std::string triple = sys::getDefaultTargetTriple(), err;
-    auto* target = TargetRegistry::lookupTarget(triple, err);
+#if LLVM_VERSION_MAJOR >= 22
+    Triple tt(triple);
+#else
+    std::string tt = triple;
+#endif
+    auto* target = TargetRegistry::lookupTarget(tt, err);
     if (!target) { std::cerr << err << "\n"; return 1; }
-    std::unique_ptr<TargetMachine> tm(target->createTargetMachine(triple, "", "", TargetOptions(), Reloc::PIC_));
+    std::unique_ptr<TargetMachine> tm(target->createTargetMachine(tt, "", "", TargetOptions(), Reloc::PIC_));
     mod.setDataLayout(tm->createDataLayout());
+#if LLVM_VERSION_MAJOR >= 21
+    mod.setTargetTriple(Triple(triple));
+#else
     mod.setTargetTriple(triple);
+#endif
     Gen g(mod, c.prog);
     // main(argc, argv) { return ddak_aot_main(argc, argv, blob, size, functions); }
     auto& B = g.B;
@@ -377,40 +383,69 @@ int buildNative(Compiled& c, const std::string& outArg) {
     B.CreateRet(B.CreateCall(start, {mainF->getArg(0), mainF->getArg(1), blob, B.getInt64(serialize(*c.prog).size()), tab}));
     if (verifyModule(mod, &errs())) { std::cerr << "내부 오류: 잘못된 LLVM IR\n"; return 1; }
     optimize(mod, tm.get());
-    char tmpl[] = "/tmp/ddak-build-XXXXXX";
-    if (!mkdtemp(tmpl)) { perror("mkdtemp"); return 1; }
-    fs::path dir = tmpl;
+    fs::path dir = makeTempDir();
+    if (dir.empty()) { std::cerr << "임시 폴더를 만들 수 없습니다\n"; return 1; }
     struct Clean { fs::path d; ~Clean() { std::error_code e; fs::remove_all(d, e); } } clean{dir};
-    std::string obj = dir / "main.o";
+    std::string obj = (dir / "main.o").string();
     {
         raw_fd_ostream os(obj, ec, sys::fs::OF_None);
         legacy::PassManager pm;
         if (ec || tm->addPassesToEmitFile(pm, os, nullptr, CodeGenFileType::ObjectFile)) { std::cerr << "오브젝트 파일을 만들 수 없습니다\n"; return 1; }
         pm.run(mod);
     }
-    fs::path exe = fs::read_symlink("/proc/self/exe").parent_path();
+    fs::path exe = exePath().parent_path();
     fs::path lib = fs::exists(exe / "libddakrt.a") ? exe : exe / "../lib/ddak";
+    #ifdef __APPLE__
+    std::vector<std::string> cmd = {"c++", "-o", out, obj};
+#else
     std::vector<std::string> cmd = {"g++", "-o", out, obj};
+#endif
     if (c.ffiCount) {
-        std::string src = dir / "ffi.cpp", o = dir / "ffi.o";
+        std::string src = (dir / "ffi.cpp").string(), o = (dir / "ffi.o").string();
         std::ofstream f(src);
         f << c.prog->ffiSource << "extern \"C\" void ddak_reg_native(const char*, void (*)(void*, DSlot*));\nstatic struct DdakReg { DdakReg() {\n";
         for (int i = 0; i < c.ffiCount; i++) f << "  ddak_reg_native(\"ffi:" << i << "\", ddak_ffi_" << i << ");\n";
         f << "} } ddakReg;\n";
         f.close();
-        if (shell({"clang++", "-std=c++20", "-O2", "-w", "-fPIC", "-I", fs::absolute(gArgs[0]).parent_path().string(), "-c", src, "-o", o})) return 1;
+        if (runCommand({"clang++", "-std=c++20", "-O2", "-w", "-fPIC", "-I", fs::absolute(gArgs[0]).parent_path().string(), "-c", src, "-o", o})) return 1;
         cmd.push_back(o);
     }
+#ifdef __APPLE__
+    cmd.push_back("-Wl,-force_load," + (lib / "libddakrt.a").string());
+#else
     cmd.insert(cmd.end(), {"-Wl,--whole-archive", (lib / "libddakrt.a").string(), "-Wl,--no-whole-archive"});
+#endif
     std::string here = fs::absolute(gArgs[0]).parent_path().string();
     for (auto& l : c.prog->links) {
         if (l.find('/') != std::string::npos) { cmd.push_back(fs::absolute(fs::path(here) / l).string()); continue; }
         cmd.push_back("-L" + here);
         cmd.push_back("-l" + l);
     }
-    for (std::string s : {"-rdynamic", "-lgc", "-lgmp", "-lcurl", "-lcrypto", "-lsqlite3", "-ldl"}) cmd.push_back(s);
-    cmd.push_back("-Wl,--disable-new-dtags,-rpath," + fs::weakly_canonical(lib).string());
-    int rc = shell(cmd);
+    // A downloaded ddak carries its libraries; otherwise use the ones of the system.
+#ifdef _WIN32
+    fs::path shipped = exe;
+#else
+    fs::path shipped = lib;
+#endif
+    for (std::string n : {"gc", "gmp", "curl", "crypto", "sqlite3"}) {
+        std::string found;
+        for (auto& x : fs::directory_iterator(shipped, ec)) {
+            std::string f = x.path().filename().string();
+            if (f.rfind("lib" + n, 0) == 0 && f.size() > n.size() + 3 && (f[n.size() + 3] == '.' || f[n.size() + 3] == '-') && x.path().extension() != ".a") found = x.path().string();
+        }
+        cmd.push_back(found.empty() ? "-l" + n : found);
+    }
+    std::string home = fs::weakly_canonical(lib).string();
+#if defined(_WIN32)
+    cmd.push_back("-lws2_32");
+#elif defined(__APPLE__)
+    if (fs::exists("/opt/homebrew/lib")) cmd.push_back("-L/opt/homebrew/lib");
+    cmd.push_back("-Wl,-rpath," + home);
+#else
+    for (std::string s : {"-rdynamic", "-ldl"}) cmd.push_back(s);
+    cmd.push_back("-Wl,--disable-new-dtags,-rpath," + home + ",-rpath-link," + home);
+#endif
+    int rc = runCommand(cmd);
     if (!rc) std::cerr << "만들었습니다: " << out << "\n";
     return rc;
 }

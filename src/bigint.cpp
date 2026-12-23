@@ -133,7 +133,7 @@ NATIVE("big.or") { Tmp r; mpz_ior(r, View(a[0]), View(a[1])); a[0] = pack(r); }
 NATIVE("big.xor") { Tmp r; mpz_xor(r, View(a[0]), View(a[1])); a[0] = pack(r); }
 static uint64_t shiftBy(Ctx* c, Slot n) { if (n.i < 0) rtError(c, "bigint는 음수만큼 시프트할 수 없습니다"); return (uint64_t)n.i; }
 NATIVE("big.shl") { uint64_t n = shiftBy(c, a[1]); if (!a[0].p) return; room(c, bitsOf(a[0]) + (double)n); Tmp r; mpz_mul_2exp(r, View(a[0]), n); a[0] = pack(r); }
-NATIVE("big.shr") { uint64_t n = shiftBy(c, a[1]); Tmp r; mpz_fdiv_q_2exp(r, View(a[0]), n); a[0] = pack(r); }
+NATIVE("big.shr") { uint64_t n = std::min<uint64_t>(shiftBy(c, a[1]), UINT32_MAX); Tmp r; mpz_fdiv_q_2exp(r, View(a[0]), n); a[0] = pack(r); }
 NATIVE("big.neg") { Tmp r; mpz_neg(r, View(a[0])); a[0] = pack(r); }
 NATIVE("big.not") { Tmp r; mpz_com(r, View(a[0])); a[0] = pack(r); }
 NATIVE("big.abs") { Tmp r; mpz_abs(r, View(a[0])); a[0] = pack(r); }
@@ -146,7 +146,7 @@ NATIVE("big.pow") {
     bool unit = !b || (std::abs(b->size) == 1 && b->d[0] == 1);
     if (!unit) room(c, bitsOf(a[0]) * (double)a[1].i);
     Tmp r;
-    mpz_pow_ui(r, View(a[0]), (unsigned long)a[1].i);
+    mpz_pow_ui(r, View(a[0]), a[1].i > INT32_MAX && unit ? (unsigned long)(2 + (a[1].i & 1)) : (unsigned long)a[1].i);  // unsigned long has 32 bits on Windows
     a[0] = pack(r);
 }
 NATIVE("big.powmod") {
@@ -175,7 +175,7 @@ static void choose(Ctx* c, Slot* a, bool ordered) {
     if (!ordered) k = std::min(k, n - k);
     room(c, (double)k * std::log2((double)n + 1));
     Tmp r;
-    mpz_bin_uiui(r, (unsigned long)n, (unsigned long)k);
+    mpz_bin_ui(r, View(bigFrom(n, false)), (unsigned long)k);
     if (ordered) {
         mpz_t f;
         mpz_init(f);

@@ -1,0 +1,176 @@
+name: build
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, cpu: x64 }
+          - { runner: ubuntu-24.04-arm, cpu: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ clang-19 llvm-19-dev libclang-19-dev libgc-dev libgmp-dev libcurl4-openssl-dev libssl-dev libsqlite3-dev qt6-base-dev libwebkit2gtk-4.1-dev patchelf xvfb
+      - run: cmake -S . -B build -G Ninja -DLLVM_DIR=/usr/lib/llvm-19/lib/cmake/llvm && ninja -C build
+      - run: sudo ln -sf /usr/bin/clang++-19 /usr/local/bin/clang++
+      - { name: test vm, run: xvfb-run -a tests/run.sh vm }
+      - { name: test jit, if: "!cancelled()", run: xvfb-run -a tests/run.sh jit }
+      - { name: test aot, if: "!cancelled()", run: xvfb-run -a tests/run.sh aot }
+      - run: tools/package.sh build
+      - uses: actions/upload-artifact@v4
+        with: { name: "ddak-linux-${{ matrix.cpu }}", path: dist/*.tar.gz, if-no-files-found: error }
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install ninja llvm@19 bdw-gc gmp openssl@3 pkgconf qtbase dylibbundler coreutils gnu-sed || brew list --versions
+      - run: |
+          cmake -S . -B build -G Ninja -DLLVM_DIR="$(brew --prefix llvm@19)/lib/cmake/llvm" && ninja -C build
+      - run: |
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
+          echo "SKIP=webview" >> "$GITHUB_ENV"
+      - { name: test vm, run: tests/run.sh vm }
+      - { name: test jit, if: "!cancelled()", run: tests/run.sh jit }
+      - { name: test aot, if: "!cancelled()", run: tests/run.sh aot }
+      - run: tools/package.sh build
+      - uses: actions/upload-artifact@v4
+        with: { name: ddak-macos-arm64, path: dist/*.tar.gz, if-no-files-found: error }
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      # Not on Windows yet: gui, webview, C/C++ interop
+      SKIP: webview|gui|cpp
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            zip diffutils
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-llvm mingw-w64-ucrt-x86_64-gc mingw-w64-ucrt-x86_64-gmp mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-sqlite3
+      - run: cmake -S . -B build -G Ninja -DDDAK_LLVM_VERSION= && ninja -k 0 -C build
+      - { name: test vm, run: tests/run.sh vm }
+      - { name: test jit, if: "!cancelled()", run: tests/run.sh jit }
+      - { name: test aot, if: "!cancelled()", run: tests/run.sh aot }
+      - run: tools/package.sh build
+      - name: installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          $v = (Select-String -Path CMakeLists.txt -Pattern 'project\(ddak VERSION ([\d.]+)').Matches[0].Groups[1].Value
+          & $iscc "/DVersion=$v" tools\windows.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with: { name: ddak-windows-x64, path: "dist/*.zip\ndist/*.exe", if-no-files-found: error }
+
+  # The packages on machines that have none of the libraries.
+  try-linux:
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, cpu: x64, image: "debian:13" }
+          - { runner: ubuntu-24.04, cpu: x64, image: "fedora:latest" }
+          - { runner: ubuntu-24.04-arm, cpu: arm64, image: "ubuntu:24.04" }
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    steps:
+      - run: if command -v apt-get; then apt-get update && apt-get install -y g++ diffutils ca-certificates; else dnf install -y gcc-c++ diffutils tar gzip findutils; fi
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: "ddak-linux-${{ matrix.cpu }}" }
+      - run: tar xzf ddak-linux-*.tar.gz && echo "DDAK=$PWD/ddak-linux-${{ matrix.cpu }}/bin/ddak" >> "$GITHUB_ENV"
+      - run: $DDAK --version && $DDAK examples/hello.ddak && echo 'import http; int main() { cout << http::get("https://example.com").status << endl; }' > /tmp/h.ddak && $DDAK /tmp/h.ddak
+      - { name: tests, run: "SKIP='gui|webview' tests/run.sh jit" }
+      - { name: tests aot, run: "SKIP='gui|webview|cpp|lang/error.ddak' tests/run.sh aot" }
+
+  try-macos:
+    needs: macos
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: ddak-macos-arm64 }
+      - run: |
+          tar xzf ddak-macos-arm64.tar.gz
+          # Homebrew out of the way: nothing may come from it
+          sudo mv /opt/homebrew /opt/homebrew-away
+          D=ddak-macos-arm64/bin/ddak
+          $D --version && $D examples/hello.ddak
+          echo 'import http; int main() { cout << http::get("https://example.com").status << endl; }' > /tmp/h.ddak && $D /tmp/h.ddak
+          for t in math number go cpp stl; do i=/dev/null; [ -f tests/lang/$t.in ] && i=tests/lang/$t.in; $D tests/lang/$t.ddak < $i | diff - tests/lang/$t.out && echo "ok $t"; done
+          $D build tests/lang/math.ddak -o /tmp/m && /tmp/m | diff - tests/lang/math.out && echo "ok build"
+
+  try-windows:
+    needs: windows
+    runs-on: windows-2022
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: ddak-windows-x64 }
+      - shell: pwsh
+        run: |
+          Start-Process -Wait .\ddak-windows-x64-setup.exe '/VERYSILENT','/CURRENTUSER','/SUPPRESSMSGBOXES'
+          $user = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if ($user -notmatch 'Ddak\\bin') { throw "PATH: $user" }
+          # Only Windows itself and what the installer added
+          $env:Path = "C:\Windows\System32;C:\Windows;" + [Environment]::ExpandEnvironmentVariables($user)
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          ddak --version; if ($LASTEXITCODE) { throw "version" }
+          ddak examples\hello.ddak; if ($LASTEXITCODE) { throw "hello" }
+          Set-Content h.ddak 'import http; int main() { cout << http::get("https://example.com").status << endl; }'
+          ddak h.ddak; if ($LASTEXITCODE) { throw "http" }
+          foreach ($t in 'math', 'go', 'stl', 'bigint') {
+            $in = if (Test-Path "tests\lang\$t.in") { "tests\lang\$t.in" } else { "NUL" }
+            cmd /c "ddak tests\lang\$t.ddak < $in > out.txt"
+            if ($LASTEXITCODE) { throw $t }
+            if ((Get-FileHash out.txt).Hash -ne (Get-FileHash "tests\lang\$t.out").Hash) { throw "$t differs" }
+            "ok $t"
+          }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [try-linux, try-macos, try-windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: |
+          cd dist && sha256sum * > SHA256SUMS && ls -l && cd ..
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Ddak ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md

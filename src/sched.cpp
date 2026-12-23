@@ -1,4 +1,5 @@
-// Single OS thread, stackful goroutines (ucontext), channels, select, wait_group, mutex.
+// Single OS thread, stackful goroutines, channels, select, wait_group, mutex.
+#include "port.h"
 #include "runtime.h"
 #include <algorithm>
 #include <cerrno>
@@ -6,18 +7,12 @@
 #include <cstring>
 #include <deque>
 #include <exception>
-#include <poll.h>
-#include <sys/mman.h>
-#include <ucontext.h>
 #include <utility>
 #include <gc/gc_mark.h>
-#include <unistd.h>
 
 struct Goroutine {
-    ucontext_t uc;          // allocated uncollectable, so saved registers are scanned by the GC
-    char* stack = nullptr;
-    size_t stackSize = 0;
-    char* sp = nullptr;     // valid while suspended
+    Stack st;
+    bool big = false;       // the main goroutine, whose stack is not reused
     Ctx ctx{};
     Function* fn = nullptr;
     Slot clo{};
@@ -41,15 +36,14 @@ template <class T> using GcVector = std::vector<T, traceable_allocator<T>>;
 GcDeque<Goroutine*> runq;
 Goroutine* cur = nullptr;
 Goroutine* all = nullptr;
-ucontext_t schedUc;
-char* schedSp = nullptr;
+Stack schedSt;
 void* gcHandle = nullptr;
 GC_stack_base schedBase;
 struct Timer { double at; Goroutine* g; };
 std::vector<Timer> timers;
 struct FdWait { int fd; short ev; Goroutine* g; };
 std::vector<FdWait> fdWaits;
-std::vector<char*> freeStacks;
+std::vector<Stack> freeStacks;
 constexpr size_t kStack = 2u << 20, kMainStack = 512u << 20;
 
 double nowMs() {
@@ -60,40 +54,39 @@ GC_push_other_roots_proc oldPush = nullptr;
 void pushStacks() {
     if (oldPush) oldPush();
     for (Goroutine* g = all; g; g = g->next)
-        if (g != cur && g->sp) GC_push_all_eager(g->sp, g->stack + g->stackSize);
-    if (cur && schedSp) GC_push_all_eager(schedSp, (char*)schedBase.mem_base);
+        if (g != cur && g->st.low && g->st.sp) GC_push_all_eager(g->st.sp, g->st.low + g->st.size);
+    if (cur && schedSt.sp) GC_push_all_eager(schedSt.sp, (char*)schedBase.mem_base);
 }
 
 __attribute__((noinline)) void toSched() {
-    char marker;
     Goroutine* g = cur;
-    g->sp = &marker - 512;
     cur = nullptr;
     GC_set_stackbottom(gcHandle, &schedBase);
-    swapcontext(&g->uc, &schedUc);
+    stackSwitch(g->st, schedSt);
 }
 
 int64_t ticketCounter = 0;
 GcVector<Goroutine*> freeGs;
 
 // Returns true when the goroutine finished.
-__attribute__((noinline)) bool runG(Goroutine* g) {
-    char marker;
-    schedSp = &marker - 512;
-    GC_stack_base sb;
-    sb.mem_base = g->stack + g->stackSize;
-    cur = g;
+void useStack(Goroutine* g) {
+    GC_stack_base sb{};
+    sb.mem_base = g->st.low + g->st.size;
     GC_set_stackbottom(gcHandle, &sb);
-    swapcontext(&schedUc, &g->uc);
+}
+__attribute__((noinline)) bool runG(Goroutine* g) {
+    cur = g;
+    if (g->st.low) useStack(g);
+    stackSwitch(schedSt, g->st);
     cur = nullptr;
     if (!g->done) return false;
     {
         if (g->prev) g->prev->next = g->next; else all = g->next;
         if (g->next) g->next->prev = g->prev;
-        if (g->stackSize == kStack && freeStacks.size() < 256) {
-            madvise(g->stack, kStack - 65536, MADV_DONTNEED);
-            freeStacks.push_back(g->stack);
-        } else munmap(g->stack - 4096, g->stackSize + 4096);
+        if (!g->big && freeStacks.size() < 256) {
+            stackIdle(g->st);
+            if (g->st.low) freeStacks.push_back(g->st);
+        } else stackFree(g->st);
         g->ticket = ++ticketCounter;  // invalidates leftover select waiters
         freeGs.push_back(g);
     }
@@ -102,6 +95,10 @@ __attribute__((noinline)) bool runG(Goroutine* g) {
 
 void entry() {
     Goroutine* g = cur;
+    bool fresh = !g->st.low;
+    stackEnter(g->st);
+    if (fresh) useStack(g);
+    g->ctx.stackLimit = g->st.low + std::min<size_t>(g->st.size / 4, 1u << 20);
     if (g->mainFn) g->mainFn(&g->ctx);
     else if (g->natFn) g->natFn(&g->ctx, g->clo.p);
     else ddakCall(&g->ctx, g->fn, g->regs);
@@ -117,23 +114,12 @@ Goroutine* newG(size_t stackSize, int64_t nslots) {
     auto* g = new (mem) Goroutine();
     g->ticket = ++ticketCounter;
     g->regs = (Slot*)GC_MALLOC(nslots * sizeof(Slot));
-    if (stackSize == kStack && !freeStacks.empty()) { g->stack = freeStacks.back(); freeStacks.pop_back(); }
-    else {
-        void* m = mmap(nullptr, stackSize + 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-        if (m == MAP_FAILED) { fprintf(stderr, "goroutine 스택을 만들 수 없습니다: %s\n", strerror(errno)); _exit(1); }
-        mprotect(m, 4096, PROT_NONE);
-        g->stack = (char*)m + 4096;
-    }
-    g->stackSize = stackSize;
+    g->big = stackSize != kStack;
+    if (!g->big && !freeStacks.empty()) { g->st = freeStacks.back(); freeStacks.pop_back(); }
+    if (!stackNew(g->st, stackSize, entry)) { fprintf(stderr, "goroutine 스택을 만들 수 없습니다: %s\n", strerror(errno)); _exit(1); }
     g->ctx.prog = gProg;
     g->ctx.globals = gProg->globals;
     g->ctx.regsEnd = g->regs + nslots;
-    g->ctx.stackLimit = g->stack + std::min<size_t>(stackSize / 4, 1u << 20);
-    getcontext(&g->uc);
-    g->uc.uc_stack.ss_sp = g->stack;
-    g->uc.uc_stack.ss_size = stackSize;
-    g->uc.uc_link = nullptr;
-    makecontext(&g->uc, entry, 0);
     g->next = all;
     if (all) all->prev = g;
     all = g;
@@ -142,9 +128,9 @@ Goroutine* newG(size_t stackSize, int64_t nslots) {
 
 void pollIO(int timeout) {
     std::vector<pollfd> p;
-    for (auto& f : fdWaits) p.push_back({f.fd, f.ev, 0});
+    for (auto& f : fdWaits) { pollfd x{}; x.fd = f.fd; x.events = f.ev; p.push_back(x); }
     if (gCurlPoll) gCurlPoll(p.data(), (int)p.size(), timeout);
-    else if (!p.empty() || timeout > 0) poll(p.data(), p.size(), timeout);
+    else if (!p.empty() || timeout > 0) pollFds(p.data(), p.size(), timeout);
     size_t j = 0;
     for (size_t i = 0; i < p.size(); i++) {
         if (p[i].revents) runq.push_back(fdWaits[i].g);

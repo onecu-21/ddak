@@ -1,12 +1,12 @@
 // Built-in modules. Each prelude is Ddak source; functions without a body are the natives below.
+#include "port.h"
 #include "runtime.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <curl/curl.h>
-#include <dlfcn.h>
-#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <openssl/evp.h>
@@ -15,12 +15,15 @@
 #include <random>
 #include <regex>
 #include <set>
-#include <spawn.h>
 #include <sqlite3.h>
 #include <sstream>
-#include <sys/wait.h>
 #include <thread>
-#include <unistd.h>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+extern char** environ;
+#endif
 
 namespace fs = std::filesystem;
 
@@ -231,11 +234,10 @@ const char* modulePrelude(const std::string& n) {
 void loadPlugin(const std::string& m) {
     if (m != "gui" && m != "webview") return;
     std::string f = "libddak_" + m + ".so", err;
-    std::error_code ec;
-    fs::path exe = fs::read_symlink("/proc/self/exe", ec).parent_path();
+    fs::path exe = exePath().parent_path();
     for (fs::path p : {exe / f, exe / "../lib/ddak" / f, fs::path(f)}) {
-        if (dlopen(p.c_str(), RTLD_NOW | RTLD_GLOBAL)) return;
-        err = dlerror();
+        if (openLib(p.string())) return;
+        if (fs::path x = p; err.empty() || fs::exists(x)) err = libError();
     }
     fprintf(stderr, "%s 모듈을 불러올 수 없습니다: %s\n", m.c_str(), err.c_str());
     _exit(1);
@@ -288,15 +290,40 @@ NATIVE("os::list") {
 // ---------- os ----------
 NATIVE("os::args") { a[0] = strs(std::vector<std::string>(gArgs.begin() + 1, gArgs.end())); }
 NATIVE("os::env") { const char* v = getenv(STR(0).c_str()); a[0] = R(v ? v : ""); }
-NATIVE("os::set_env") { setenv(STR(0).c_str(), STR(1).c_str(), 1); }
+NATIVE("os::set_env") { setEnv(STR(0), STR(1)); }
 NATIVE("os::cwd") { std::error_code e; a[0] = R(fs::current_path(e).string()); }
-NATIVE("os::platform") { a[0] = R("linux"); }
+NATIVE("os::platform") { a[0] = R(platformName); }
 NATIVE("os::cpu_count") { a[0].i = std::thread::hardware_concurrency(); }
 NATIVE("os::exit") { rtFlush(); _exit((int)a[0].i); }
+static void ran(Slot* a, int code, const std::string& out) {
+    auto* o = mkStruct(findType(K::Struct, "os::Result"));
+    o->f[0].i = code;
+    o->f[1] = R(out);
+    a[0].p = o;
+}
+#ifdef _WIN32
+NATIVE("os::run") {  // pipes cannot be polled, so a thread reads while other goroutines go on
+    rtFlush();
+    struct Job { std::wstring cmd; std::string out; int code = 1; std::atomic<bool> done{false}; } job;
+    job.cmd = fs::path(STR(0)).wstring();
+    std::thread t([&job] {
+        if (FILE* f = _wpopen(job.cmd.c_str(), L"rb")) {
+            char buf[4096];
+            for (size_t n; (n = fread(buf, 1, sizeof buf, f)) > 0;) job.out.append(buf, n);
+            job.code = _pclose(f);
+        }
+        job.done = true;
+    });
+    while (!job.done) sleepMs(2);
+    t.join();
+    ran(a, job.code, job.out);
+}
+#else
 NATIVE("os::run") {
     rtFlush();
     int p[2];
-    if (pipe2(p, O_CLOEXEC)) rtError(c, "pipe 실패");
+    if (pipe(p)) rtError(c, "pipe 실패");
+    for (int fd : p) fcntl(fd, F_SETFD, FD_CLOEXEC);
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_adddup2(&fa, p[1], 1);
@@ -319,11 +346,9 @@ NATIVE("os::run") {
     close(p[0]);
     int st = 0;
     while (waitpid(pid, &st, WNOHANG) == 0) sleepMs(2);
-    auto* o = mkStruct(findType(K::Struct, "os::Result"));
-    o->f[0].i = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
-    o->f[1] = R(out);
-    a[0].p = o;
+    ran(a, WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st), out);
 }
+#endif
 
 // ---------- time / random ----------
 static double epoch() { return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
@@ -332,8 +357,7 @@ NATIVE("time::now_ms") { a[0].i = (int64_t)(epoch() * 1000); }
 NATIVE("time::sleep") { sleepMs(std::max<int64_t>(0, a[0].i)); }
 NATIVE("time::format") {
     time_t t = (time_t)a[0].d;
-    tm r;
-    localtime_r(&t, &r);
+    struct tm r = localTime(t);
     std::string f = STR(1);
     if (f.empty()) f = "%Y-%m-%d %H:%M:%S";
     char buf[512];

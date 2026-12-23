@@ -1,6 +1,6 @@
 // Entry points used by LLVM-generated code.
+#include "port.h"
 #include "runtime.h"
-#include <unistd.h>
 
 extern "C" void ddak_call_idx(Ctx* c, int64_t i, Slot* args) { ddakCall(c, c->prog->funcs[i], args); }
 extern "C" [[noreturn]] void ddak_err(Ctx* c, int64_t kind, int64_t x, int64_t n) {
@@ -15,6 +15,7 @@ extern "C" void ddak_reg_native(const char* n, void (*f)(void*, Slot*)) { regNat
 extern "C" int ddak_aot_main(int argc, char** argv, const char* blob, int64_t size, Code* fns) {
     GC_set_all_interior_pointers(1);
     GC_INIT();
+    initConsole();
     for (int i = 0; i < argc; i++) gArgs.push_back(argv[i]);
     Program* p = deserialize(std::string(blob, size));
     for (size_t i = 0; i < p->funcs.size(); i++) p->funcs[i]->native = fns[i];
@@ -23,10 +24,16 @@ extern "C" int ddak_aot_main(int argc, char** argv, const char* blob, int64_t si
     fflush(nullptr);
     _exit(rc);
 }
+#ifdef _WIN32
+extern "C" void ___chkstk_ms();  // called by functions with a large frame
+#endif
 void ddakJitSymbols(void (*def)(void*, const char*, void*), void* u) {
     def(u, "ddak_call_idx", (void*)ddak_call_idx);
     def(u, "ddak_err", (void*)ddak_err);
     def(u, "helperTable", (void*)helperTable);
+#ifdef _WIN32
+    def(u, "___chkstk_ms", (void*)___chkstk_ms);
+#endif
 }
 
 // ---------- used by generated C++ interop code ----------

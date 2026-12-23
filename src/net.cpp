@@ -1,14 +1,11 @@
 // http client and curl module on libcurl's multi interface, plus a small HTTP/1.1 server on goroutines.
+#include "port.h"
 #include "runtime.h"
-#include <arpa/inet.h>
 #include <cstring>
 #include <curl/curl.h>
-#include <fcntl.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#include <signal.h>
-#include <sys/socket.h>
-#include <unistd.h>
+#ifndef _WIN32
+#include <strings.h>
+#endif
 
 static Slot R(const std::string& s) { return SP(mkStr(s)); }
 
@@ -22,7 +19,7 @@ static int pump(pollfd* fds, int n, int timeout) {
     for (int i = 0; i < n; i++) w[i] = {fds[i].fd, (short)(fds[i].events & POLLOUT ? CURL_WAIT_POLLOUT : CURL_WAIT_POLLIN), 0};
     int running = 0;
     curl_multi_poll(multi, w.data(), n, timeout < 0 ? 1000 : timeout, nullptr);
-    if (n) poll(fds, n, 0);  // exact revents, including hangups
+    if (n) pollFds(fds, n, 0);  // exact revents, including hangups
     curl_multi_perform(multi, &running);
     int left;
     while (CURLMsg* m = curl_multi_info_read(multi, &left)) {
@@ -53,6 +50,19 @@ static CURLcode perform(CURL* h) {
 }
 static size_t toString(char* p, size_t s, size_t n, void* u) { ((std::string*)u)->append(p, s * n); return s * n; }
 
+static void trust(CURL* h) {  // certificates: a libcurl built elsewhere looks for them in the wrong place
+#ifdef _WIN32
+    curl_easy_setopt(h, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
+#elif defined(__linux__)
+    static const char* found = [] {
+        for (const char* p : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem", "/etc/ssl/ca-bundle.pem"})
+            if (!access(p, R_OK)) return p;
+        return (const char*)nullptr;
+    }();
+    if (found) curl_easy_setopt(h, CURLOPT_CAINFO, found);
+#endif
+}
+
 // ---------- http client ----------
 static size_t onHeader(char* p, size_t s, size_t n, void* u) {
     std::string l(p, s * n);
@@ -74,6 +84,7 @@ static void doRequest(Ctx* c, Slot* a, const std::string& method, const std::str
     curl_slist* l = nullptr;
     for (auto& [k, v] : hs->m) l = curl_slist_append(l, (toStd(k) + ": " + toStd(v)).c_str());
     curl_easy_setopt(h, CURLOPT_URL, url.c_str());
+    trust(h);
     curl_easy_setopt(h, CURLOPT_PROTOCOLS_STR, "http,https");
     curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(h, CURLOPT_MAXREDIRS, 10L);
@@ -120,10 +131,9 @@ struct Conn { int fd; Slot handler; bool full; };
 static bool sendAll(int fd, const std::string& s) {
     size_t p = 0;
     while (p < s.size()) {
-        ssize_t n = send(fd, s.data() + p, s.size() - p, MSG_NOSIGNAL);
+        int n = netSend(fd, s.data() + p, s.size() - p);
         if (n > 0) { p += n; continue; }
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0 && errno == EAGAIN) { waitFd(fd, true); continue; }
+        if (n < 0 && netAgain()) { waitFd(fd, true); continue; }
         return false;
     }
     return true;
@@ -131,10 +141,9 @@ static bool sendAll(int fd, const std::string& s) {
 static bool recvMore(int fd, std::string& in) {
     char b[16384];
     while (true) {
-        ssize_t n = recv(fd, b, sizeof b, 0);
+        int n = netRecv(fd, b, sizeof b);
         if (n > 0) { in.append(b, n); return true; }
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0 && errno == EAGAIN) { waitFd(fd, false); continue; }
+        if (n < 0 && netAgain()) { waitFd(fd, false); continue; }
         return false;
     }
 }
@@ -164,15 +173,15 @@ static void serveConn(Ctx* c, void* data) {
     while (true) {
         size_t e;
         while ((e = in.find("\r\n\r\n")) == in.npos) {
-            if (in.size() > 64 * 1024) { refuse(413); close(fd); return; }
-            if (!recvMore(fd, in)) { close(fd); return; }
+            if (in.size() > 64 * 1024) { refuse(413); netClose(fd); return; }
+            if (!recvMore(fd, in)) { netClose(fd); return; }
         }
         std::string head = in.substr(0, e);
         in.erase(0, e + 4);
         size_t le = head.find("\r\n");
         std::string first = head.substr(0, le);
         size_t s1 = first.find(' '), s2 = first.rfind(' ');
-        if (s1 == first.npos || s2 <= s1) { refuse(400); close(fd); return; }
+        if (s1 == first.npos || s2 <= s1) { refuse(400); netClose(fd); return; }
         std::map<std::string, std::string> hs;
         for (size_t p = le; p != head.npos;) {
             p += 2;
@@ -181,16 +190,16 @@ static void serveConn(Ctx* c, void* data) {
             onHeader(l.data(), 1, l.size(), &hs);
             p = n;
         }
-        if (hs.count("transfer-encoding")) { refuse(400); close(fd); return; }  // chunked uploads are not supported
+        if (hs.count("transfer-encoding")) { refuse(400); netClose(fd); return; }  // chunked uploads are not supported
         size_t len = 0;
         if (hs.count("content-length")) {
             const std::string& v = hs["content-length"];
-            if (v.empty() || v.size() > 9 || v.find_first_not_of("0123456789") != v.npos) { refuse(413); close(fd); return; }
+            if (v.empty() || v.size() > 9 || v.find_first_not_of("0123456789") != v.npos) { refuse(413); netClose(fd); return; }
             len = std::stoul(v);
-            if (len > 64u << 20) { refuse(413); close(fd); return; }
+            if (len > 64u << 20) { refuse(413); netClose(fd); return; }
         }
         if (len > in.size() && hs["expect"] == "100-continue") sendAll(fd, "HTTP/1.1 100 Continue\r\n\r\n");
-        while (in.size() < len) if (!recvMore(fd, in)) { close(fd); return; }
+        while (in.size() < len) if (!recvMore(fd, in)) { netClose(fd); return; }
         std::string target = first.substr(s1 + 1, s2 - s1 - 1);
         bool http10 = first.substr(s2 + 1) == "HTTP/1.0";
         size_t q = target.find('?');
@@ -221,31 +230,21 @@ static void serveConn(Ctx* c, void* data) {
         std::string res = "HTTP/1.1 " + std::to_string(code) + " " + reason(code) + "\r\n" + extra + "Content-Length: " + std::to_string(body.size()) +
                           "\r\nConnection: " + (keep ? "keep-alive" : "close") + "\r\n\r\n";
         if (method != "HEAD") res += body;
-        if (!sendAll(fd, res) || !keep) { close(fd); return; }
+        if (!sendAll(fd, res) || !keep) { netClose(fd); return; }
     }
 }
 static void serve(Ctx* c, Slot* a, bool full) {
     if (a[0].i < 1 || a[0].i > 65535) rtError(c, "포트 번호는 1~65535여야 합니다");
-    int s = socket(AF_INET6, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0), one = 1, zero = 0;
-    if (s >= 0) {
-        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-        setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof zero);
-        sockaddr_in6 ad{};
-        ad.sin6_family = AF_INET6;
-        ad.sin6_port = htons((uint16_t)a[0].i);
-        ad.sin6_addr = in6addr_any;
-        if (bind(s, (sockaddr*)&ad, sizeof ad) || listen(s, 512)) { close(s); s = -1; }
-    }
-    if (s < 0) rtError(c, "포트 " + std::to_string(a[0].i) + "을(를) 열 수 없습니다: " + strerror(errno));
+    int s = netOpenServer((int)a[0].i);
+    if (s < 0) rtError(c, "포트 " + std::to_string(a[0].i) + "을(를) 열 수 없습니다: " + netError());
     Slot h = a[1];
     while (true) {
-        int fd = accept4(s, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        int fd = netAccept(s);
         if (fd < 0) {
-            if (errno == EMFILE || errno == ENFILE) sleepMs(50);
-            else if (errno == EAGAIN) waitFd(s, false);
+            if (netFull()) sleepMs(50);
+            else if (netAgain()) waitFd(s, false);
             continue;
         }
-        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
         auto* k = (Conn*)GC_MALLOC(sizeof(Conn));
         *k = {fd, h, full};
         spawnNative(serveConn, k);
@@ -268,6 +267,7 @@ static void defaults(Easy* e) {
     curl_easy_setopt(e->h, CURLOPT_WRITEFUNCTION, toString);
     curl_easy_setopt(e->h, CURLOPT_WRITEDATA, e->body);
     curl_easy_setopt(e->h, CURLOPT_NOSIGNAL, 1L);
+    trust(e->h);
 }
 NATIVE("curl::easy_init") {
     auto* e = (Easy*)GC_MALLOC(sizeof(Easy));

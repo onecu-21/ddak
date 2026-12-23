@@ -1,14 +1,12 @@
 // Bytecode interpreter plus the helper table shared with LLVM-generated code.
+#include "port.h"
 #include "runtime.h"
 #include <utility>
 #include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstring>
-#include <fcntl.h>
 #include <iostream>
-#include <poll.h>
-#include <unistd.h>
 
 Helper helperTable[OP_COUNT];
 
@@ -20,7 +18,7 @@ static void writeAll(int fd, const char* p, size_t n) {
         ssize_t k = write(fd, p, n);
         if (k < 0) {
             if (errno == EINTR) continue;
-            if (errno == EAGAIN) { pollfd f{fd, POLLOUT, 0}; poll(&f, 1, -1); continue; }
+            if (errno == EAGAIN) { pollfd f{}; f.fd = fd; f.events = POLLOUT; pollFds(&f, 1, -1); continue; }
             return;
         }
         p += k;
@@ -41,7 +39,9 @@ static bool cinOk = true, cinEof = false;
 static int inPeek() {
     if (inPos == inLen) {
         rtFlush();
+#ifndef _WIN32  // only sockets can be waited for there, so reading stdin blocks every goroutine
         if (currentG()) waitFd(0, false);
+#endif
         ssize_t k;
         while ((k = read(0, inBuf, sizeof inBuf)) < 0 && errno == EINTR) {}
         if (k <= 0) { cinEof = true; return -1; }
@@ -460,7 +460,7 @@ H(PRINT) {
         char buf[32];
         uint64_t v = (uint64_t)R[a].i;
         if (t->bits && t->bits < 64) v &= (1ull << t->bits) - 1;
-        snprintf(buf, sizeof buf, o.base == 16 ? "%lx" : "%lo", (unsigned long)v);
+        snprintf(buf, sizeof buf, o.base == 16 ? "%llx" : "%llo", (unsigned long long)v);
         s = buf;
     } else {
         gNumFmt = o.num;

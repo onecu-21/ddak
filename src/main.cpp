@@ -1,9 +1,8 @@
 #include "compiler.h"
 #include "backend.h"
+#include "port.h"
 #include <cstring>
 #include <iostream>
-#include <sys/wait.h>
-#include <unistd.h>
 
 static void report(const CompileError& e) {
     const std::string name = e.pos.file < (int)gSources.names.size() ? gSources.names[e.pos.file] : "ddak";
@@ -28,12 +27,14 @@ static void usage() {
                  "ddak build 파일.ddak [-o 출력]    네이티브 실행 파일 만들기\n"
                  "ddak --rewind 파일.ddak           에러가 나면 시간 되감기 디버깅\n"
                  "ddak --no-jit 파일.ddak           VM으로만 실행\n"
-                 "ddak --check 파일.ddak            검사만 하기\n";
+                 "ddak --check 파일.ddak            검사만 하기\n"
+                 "ddak --version                    버전\n";
 }
 int main(int argc, char** argv) {
     GC_set_all_interior_pointers(1);
     GC_INIT();
-    bool jit = true, rewind = false, check = false, build = false;
+    initConsole();
+    bool jit = true, rewind = false, check = false, build = false, examples = false;
     std::string file, out;
     int i = 1;
     for (; i < argc && file.empty(); i++) {
@@ -41,6 +42,8 @@ int main(int argc, char** argv) {
         if (a == "--no-jit") jit = false;
         else if (a == "--rewind") rewind = true;
         else if (a == "--check") check = true;
+        else if (a == "--examples") examples = true;  // used by build
+        else if (a == "--version") { std::cout << "ddak " DDAK_VERSION "\n"; return 0; }
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (a == "build" && !build) build = true;
         else if (a == "-o" && i + 1 < argc) out = argv[++i];
@@ -62,19 +65,12 @@ int main(int argc, char** argv) {
     if (check) return 0;
     if (build) {
         if (!c.prog->examples.empty()) {  // examples run at build time
-            pid_t p = fork();
-            if (!p) {
-                c.prog->mainFunc = -1;
-                initProgram(c.prog);
-                _exit(runProgram(c.prog, true));
-            }
-            int st = 0;
-            waitpid(p, &st, 0);
-            if (st) return 1;
+            if (runCommand({exePath().string(), "--examples", file})) return 1;
         }
         return buildNative(c, out);
     }
-    if (jit && !rewind) enableJit();
+    if (examples) c.prog->mainFunc = -1;
+    else if (jit && !rewind) enableJit();
     initProgram(c.prog);
     int rc = runProgram(c.prog, true);
     fflush(nullptr);

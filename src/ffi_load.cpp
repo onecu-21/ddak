@@ -1,28 +1,34 @@
 // Finds the clang plugin and holds the C++ glue shared by the interpreter and `ddak build`.
 #include "ffi.h"
-#include <dlfcn.h>
+#include "port.h"
 #include <filesystem>
 #include <iostream>
+
+#ifdef __APPLE__
+static const char* const kLibExt = ".dylib";
+#else
+static const char* const kLibExt = ".so";
+#endif
 
 FFI* loadFFI(const std::vector<std::string>& links, const std::string& dir) {
     static FFI* ffi = nullptr;
     namespace fs = std::filesystem;
     for (auto& l : links) {
-        std::string so = l.find('/') != std::string::npos ? (fs::path(dir) / l).string() : "lib" + l + ".so";
-        void* h = dlopen((fs::path(dir) / so).c_str(), RTLD_NOW | RTLD_GLOBAL);
-        if (!h) h = dlopen(so.c_str(), RTLD_NOW | RTLD_GLOBAL);
-        for (int v = 9; !h && v >= 0; v--) h = dlopen((so + "." + std::to_string(v)).c_str(), RTLD_NOW | RTLD_GLOBAL);
+        std::string so = l.find('/') != std::string::npos ? (fs::path(dir) / l).string() : "lib" + l + kLibExt;
+        void* h = openLib((fs::path(dir) / so).string());
+        if (!h) h = openLib(so);
+        for (int v = 9; !h && v >= 0; v--) h = openLib(so + "." + std::to_string(v));
         if (!h) { std::cerr << "라이브러리를 불러올 수 없습니다: " << l << "\n"; exit(1); }
     }
     if (ffi) return ffi;
-    fs::path exe = fs::read_symlink("/proc/self/exe").parent_path();
+    fs::path exe = exePath().parent_path();
     for (fs::path p : {exe / "libddak_clang.so", exe / "../lib/ddak/libddak_clang.so"}) {
-        void* h = dlopen(p.c_str(), RTLD_NOW);
+        void* h = fs::exists(p) ? openLib(p.string()) : nullptr;
         if (!h) continue;
-        auto make = (FFI * (*)(const char*)) dlsym(h, "ddak_ffi_create");
+        auto make = (FFI * (*)(const char*)) libSymbol(h, "ddak_ffi_create");
         return ffi = make(dir.c_str());
     }
-    std::cerr << dlerror() << "\n";
+    std::cerr << libError() << "\n";
     return nullptr;
 }
 

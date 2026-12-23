@@ -16,6 +16,7 @@ one() {
 }
 export QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-offscreen}
 export -f one
-ls lang/*.ddak errors/*.ddak lib/*.ddak 2>/dev/null | xargs -P 12 -I{} bash -c 'one {}' >$T/log
+# SKIP: tests to leave out, as a regular expression
+ls lang/*.ddak errors/*.ddak lib/*.ddak 2>/dev/null | grep -Ev "${SKIP:-^$}" | xargs -P 12 -I{} bash -c 'one {}' >$T/log
 grep -v '^ok' $T/log; echo "$MODE: $(grep -c '^ok' $T/log) 통과, $(grep -c '^FAIL' $T/log) 실패"
 grep -q '^FAIL' $T/log; r=$?; rm -rf $T; [ $r = 1 ]
