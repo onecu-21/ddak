@@ -1,0 +1,41 @@
+import math;
+import math as m;
+
+double area(double r) { return math::pi * r * r; }
+
+int main() {
+    cout << setprecision(15);
+    cout << math::pi << " " << math::e << " " << math::tau << " " << math::phi << " " << math::sqrt2 << " " << math::ln2 << " " << math::ln10 << endl;
+    cout << math::inf << " " << -math::inf << " " << math::nan << " " << area(2) << endl;
+    cout << (math::pi == M_PI) << (math::nan == math::nan) << (1e308 < math::inf) << endl;
+
+    // the same functions as without the import
+    cout << math::sqrt(2) << " " << m::sin(1) << " " << math::pow(2, 0.5) << " " << math::atan2(1, 1) << " " << math::hypot(3, 4) << endl;
+    cout << math::floor(-1.5) << math::ceil(-1.5) << math::round(2.5) << " " << math::fmod(7, 3) << " " << math::fabs(-2.5) << endl;
+    cout << math::abs(-3) << math::min(3, 1) << math::max({1, 5, 2}) << math::clamp(9, 0, 7) << math::gcd(12, 18) << math::lcm(4, 6) << endl;
+    cout << math::pow(bigint(2), 100) << " " << math::sqrt(bigint(10) * 10) << " " << math::pow(bigint(3), 200, 1000007) << endl;
+
+    cout << math::cbrt(27) << " " << math::trunc(-2.7) << " " << math::llround(-2.5) << " " << math::exp2(10) << endl;
+    cout << math::sinh(1) << " " << math::cosh(1) << " " << math::tanh(1) << " " << math::asinh(1) << " " << math::acosh(2) << " " << math::atanh(0.5) << endl;
+    cout << math::expm1(1e-10) << " " << math::log1p(1e-10) << " " << math::erf(0.5) << " " << math::erfc(0.5) << " " << math::tgamma(5) << " " << math::lgamma(10) << endl;
+    cout << math::remainder(7, 4) << " " << math::copysign(3, -0.0) << " " << math::fma(2, 3, 4) << " " << math::lerp(10, 20, 0.25) << endl;
+    cout << math::degrees(math::pi) << " " << math::radians(180) << endl;
+    cout << math::isnan(math::nan) << math::isnan(1) << math::isinf(-math::inf) << math::isfinite(math::inf) << math::isfinite(1) << math::isnan(math::sqrt(-1)) << endl;
+
+    cout << math::isqrt(99) << " " << math::isqrt(0) << " " << math::isqrt(LLONG_MAX) << " " << math::isqrt(1000000014000000048) << " " << math::isqrt(pow(bigint(10), 40)) << endl;
+    cout << math::factorial(0) << " " << math::factorial(20) << " " << math::factorial(30) << endl;
+    cout << math::comb(5, 2) << " " << math::comb(100, 50) << " " << math::comb(3, 5) << " " << math::perm(5, 2) << " " << math::perm(30, 28) << " " << math::perm(4, 0) << endl;
+    for (int i = -3; i < 40; i++) if (math::is_prime(i)) cout << i << " ";
+    cout << math::is_prime(1000000007) << math::is_prime(ULLONG_MAX) << math::is_prime(pow(bigint(2), 127) - 1) << math::is_prime(561) << endl;
+
+    func<double, double> f = [](double x) { return math::cbrt(x); };
+    cout << f(64) << endl;
+    auto [v, err] = math::factorial(-1);
+    cout << err << endl;
+    auto [w, err2] = math::llround(1e300);
+    cout << err2 << endl;
+    auto [x, err3] = math::factorial(LLONG_MAX);
+    cout << err3 << endl;
+    auto [y, err4] = math::comb(LLONG_MAX, LLONG_MAX / 2);
+    cout << err4 << endl;
+}

@@ -98,6 +98,11 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 - [제안] `http` 서버는 cpp-httplib (libcurl은 클라이언트 전용)
 - [제안] 필수: `json`, `os`, `time`
 - [확정] 파일 함수는 따로 `fs`를 두지 않고 `os`에: `read` `write` `append` `exists` `is_dir` `size` `remove` `mkdir` `copy` `rename` `list`
+- [확정] `math`: C++ `<cmath>`와 같은 이름을 `math::`로. 아래 함수 중 첫 줄은 import 없이도 됨 (`bigint` 포함)
+  - `sqrt` `pow` `floor` `ceil` `round` `fabs` `sin` `cos` `tan` `asin` `acos` `atan` `atan2` `exp` `log` `log2` `log10` `hypot` `fmod` `abs` `min` `max` `clamp` `gcd` `lcm`
+  - [제안] `math::`만: `cbrt` `trunc` `llround` `sinh` `cosh` `tanh` `asinh` `acosh` `atanh` `exp2` `expm1` `log1p` `erf` `erfc` `tgamma` `lgamma` `remainder` `copysign` `fma` `lerp` `isnan` `isinf` `isfinite` `degrees` `radians`
+  - [제안] 정수: `isqrt` `is_prime`, 결과가 `bigint`인 `factorial` `comb` `perm`
+  - [제안] 상수: `math::pi` `e` `tau` `phi` `sqrt2` `ln2` `ln10` `inf` `nan`
 - [제안] 다음: `regex`, `random`, `thread` / 나중: `sqlite`, `crypto`
 
 ## 동시성 [확정: Go 방식]

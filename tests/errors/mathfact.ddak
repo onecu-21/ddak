@@ -1,0 +1,3 @@
+// 음수의 factorial
+import math;
+int main() { cout << math::factorial(-1) << endl; }

@@ -2497,6 +2497,15 @@ struct Compiler {
         F->top = base + 1;
         return {f.t->elem, base, true};
     }
+    // math::sqrt and the like are the functions that also work without the import.
+    bool mathShared(const std::string& n) {
+        static const std::set<std::string> ids = {"sqrt", "floor", "ceil", "round", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "log2", "log10", "fabs",
+                                                  "pow", "atan2", "hypot", "fmod", "abs", "min", "max", "clamp", "gcd", "lcm"};
+        size_t c = n.rfind("::");
+        if (c == std::string::npos || !ids.count(n.substr(c + 2))) return false;
+        auto it = F->m->named.find(n.substr(0, c));
+        return it != F->m->named.end() && it->second->builtin && it->second->name == "math";
+    }
     Val call(ExprP e) {
         ExprP c = e->a[0];
         std::vector<ExprP> args(e->a.begin() + 1, e->a.end());
@@ -2507,6 +2516,7 @@ struct Compiler {
                 if (FuncSym* f = findMethod(F->self->t, n)) return callSym(f, args, e->pos, selfReg(), true);
                 if (!fieldOfSelf(n).empty()) return callValue(expr(c), args, e->pos);
             }
+            if (Val v; mathShared(n) && builtin(n.substr(n.rfind(':') + 1), e, args, v)) return v;
             Sym* s = lookup(n, F->m, c->pos);
             if (s && s->f) return callSym(s->f, args, e->pos, -1, false);
             if (s && s->s) return construct(s->s->t, args, e->pos, -1);
@@ -2526,6 +2536,7 @@ struct Compiler {
                     std::string l = foreignList(args, 0, as);
                     return foreign(n + "(" + l + ")", as, e->pos);
                 }
+                if (std::string(modulePrelude("math")).find(" " + n + "(") != std::string::npos) fail(c->pos, "'" + n + "'은(는) math 모듈에 있습니다. import math; 후 math::" + n + "(...)처럼 쓰세요");
                 std::vector<std::string> ns = {"sort", "swap", "min", "max", "abs", "to_string", "stoi", "stod", "sqrt", "pow", "getline", "reverse", "exit", "assert", "close", "join", "lower_bound", "upper_bound", "accumulate", "max_element", "min_element", "unique", "next_permutation", "count", "find", "fill", "remove", "rotate", "gcd", "lcm", "clamp", "sum", "make_pair", "stoll"};
                 for (auto& [k, y] : F->m->syms) if (y.f) ns.push_back(k);
                 for (auto* o : F->m->open) for (auto& [k, y] : o->syms) if (y.f && !y.priv) ns.push_back(k);

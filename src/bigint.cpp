@@ -157,3 +157,34 @@ NATIVE("big.powmod") {
     mpz_powm(r, View(a[0]), e, m);
     a[0] = pack(r);
 }
+
+// ---------- the math module: whole numbers ----------
+NATIVE("math::isqrt__2") { if (a[0].p && ((Big*)a[0].p)->size < 0) rtError(c, "음수의 isqrt는 구할 수 없습니다"); Tmp r; mpz_sqrt(r, View(a[0])); a[0] = pack(r); }
+NATIVE("math::factorial") {
+    int64_t n = a[0].i;
+    if (n < 0) rtError(c, "음수의 factorial은 구할 수 없습니다");
+    room(c, (double)n * std::log2((double)n / M_E + 1));
+    Tmp r;
+    mpz_fac_ui(r, (unsigned long)n);
+    a[0] = pack(r);
+}
+static void choose(Ctx* c, Slot* a, bool ordered) {
+    int64_t n = a[0].i, k = a[1].i;
+    if (n < 0 || k < 0) rtError(c, std::string(ordered ? "perm" : "comb") + "에는 음수를 쓸 수 없습니다");
+    if (k > n) { a[0] = SI(0); return; }
+    if (!ordered) k = std::min(k, n - k);
+    room(c, (double)k * std::log2((double)n + 1));
+    Tmp r;
+    mpz_bin_uiui(r, (unsigned long)n, (unsigned long)k);
+    if (ordered) {
+        mpz_t f;
+        mpz_init(f);
+        mpz_fac_ui(f, (unsigned long)k);
+        mpz_mul(r, r, f);
+        mpz_clear(f);
+    }
+    a[0] = pack(r);
+}
+NATIVE("math::comb") { choose(c, a, false); }
+NATIVE("math::perm") { choose(c, a, true); }
+NATIVE("math::is_prime") { auto* b = (Big*)a[0].p; a[0].i = b && b->size > 0 && mpz_probab_prime_p(View(a[0]), 30) != 0; }

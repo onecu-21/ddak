@@ -466,6 +466,32 @@ MATH(exp) MATH(log) MATH(log2) MATH(log10) MATH(fabs)
 #define MATH2(n) NATIVE_IMPL("math." #n, m_##n) { a[0].d = std::n(a[0].d, a[1].d); }
 MATH2(pow) MATH2(atan2) MATH2(hypot) MATH2(fmod)
 
+// The math module
+#define MMATH(n) NATIVE_IMPL("math::" #n, mm_##n) { a[0].d = std::n(a[0].d); }
+MMATH(cbrt) MMATH(trunc) MMATH(sinh) MMATH(cosh) MMATH(tanh) MMATH(asinh) MMATH(acosh) MMATH(atanh)
+MMATH(exp2) MMATH(expm1) MMATH(log1p) MMATH(erf) MMATH(erfc) MMATH(tgamma) MMATH(lgamma)
+NATIVE("math::remainder") { a[0].d = std::remainder(a[0].d, a[1].d); }
+NATIVE("math::copysign") { a[0].d = std::copysign(a[0].d, a[1].d); }
+NATIVE("math::fma") { a[0].d = std::fma(a[0].d, a[1].d, a[2].d); }
+NATIVE("math::lerp") { a[0].d = std::lerp(a[0].d, a[1].d, a[2].d); }
+NATIVE("math::degrees") { a[0].d = a[0].d * (180 / M_PI); }
+NATIVE("math::radians") { a[0].d = a[0].d * (M_PI / 180); }
+NATIVE("math::isnan") { a[0].i = std::isnan(a[0].d); }
+NATIVE("math::isinf") { a[0].i = std::isinf(a[0].d); }
+NATIVE("math::isfinite") { a[0].i = std::isfinite(a[0].d); }
+NATIVE("math::llround") {
+    double d = std::round(a[0].d);
+    if (!(d >= -0x1p63 && d < 0x1p63)) rtError(c, "llround의 결과가 long long 범위를 넘습니다");
+    a[0].i = (int64_t)d;
+}
+NATIVE("math::isqrt") {
+    if (a[0].i < 0) rtError(c, "음수의 isqrt는 구할 수 없습니다");
+    int64_t n = a[0].i, r = (int64_t)std::sqrt((double)n);
+    while (r > n / std::max<int64_t>(r, 1)) r--;
+    while (r + 1 <= n / (r + 1)) r++;
+    a[0].i = r;
+}
+
 // ---------- json ----------
 static JsonVal* jnew(JsonVal::T t) { auto* v = new (GC) JsonVal(); v->t = t; return v; }
 namespace {
