@@ -135,7 +135,11 @@ struct Impl : FFI {
     bool compile(const std::string& src, int count, std::string& err) override {
         if (!run(src, err)) return false;
         for (int i = 0; i < count; i++) {
+#ifdef __APPLE__
+            auto a = in->getSymbolAddressFromLinkerName("_ddak_ffi_" + std::to_string(i));
+#else
             auto a = in->getSymbolAddressFromLinkerName("ddak_ffi_" + std::to_string(i));
+#endif
             if (!a) { err = llvm::toString(a.takeError()); return false; }
             static std::vector<std::string*> names;
             names.push_back(new std::string("ffi:" + std::to_string(i)));

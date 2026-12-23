@@ -11,7 +11,7 @@ one() {
   esac
   rc=$?
   # Noise from Qt's offscreen platform and Mesa, and a message that newer versions of curl changed
-  sed -i "/propagateSizeHints/d; /libEGL warning/d; s/Couldn't connect to server/Could not connect to server/" $T/$n
+  sed -i "/propagateSizeHints/d; /libEGL warning/d; /qt.qpa.fonts/d; s/Couldn't connect to server/Could not connect to server/" $T/$n
   if [ -f $b.out ]; then [ $rc = 0 ] && diff $b.out $T/$n >$T/$n.diff && echo "ok $f" || { echo "FAIL $f (rc=$rc)"; head -20 $T/$n.diff 2>/dev/null || head -5 $T/$n; }
   else want=$(head -1 $f | cut -c4-); [ $rc = 1 ] && grep -qF -- "$want" $T/$n && echo "ok $f" || { echo "FAIL $f (rc=$rc)"; head -5 $T/$n; }; fi
 }
