@@ -64,7 +64,8 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 - `http` 클라이언트는 libcurl 기반
 - [제안] libcurl을 직접 쓰는 `import curl;`도 제공
 - [제안] `http` 서버는 cpp-httplib (libcurl은 클라이언트 전용)
-- [제안] 필수: `json`, `fs`, `os`, `time`
+- [제안] 필수: `json`, `os`, `time`
+- [확정] 파일 함수는 따로 `fs`를 두지 않고 `os`에: `read` `write` `append` `exists` `is_dir` `size` `remove` `mkdir` `copy` `rename` `list`
 - [제안] 다음: `regex`, `random`, `thread` / 나중: `sqlite`, `crypto`
 
 ## 동시성 [확정: Go 방식]
@@ -107,9 +108,9 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 ## 에러 처리 [확정: `auto [값, err]`]
 
 - `try`/`catch`/`throw` 없음. 에러는 `error` 타입의 값. 없으면 `nullptr`
-- 내장 함수와 C++ 함수: `auto [text, err] = fs::read("a.txt");`, 값이 없는 함수는 `auto [err] = fs::write(...);`
+- 내장 함수와 C++ 함수: `auto [text, err] = os::read("a.txt");`, 값이 없는 함수는 `auto [err] = os::write(...);`
 - `err`로 받지 않으면 줄 번호를 보여주고 종료
-- 식 안의 어느 내장 함수가 실패해도 `err`로 옴: `auto [n, err] = stoi(fs::read("n.txt"));`
+- 식 안의 어느 내장 함수가 실패해도 `err`로 옴: `auto [n, err] = stoi(os::read("n.txt"));`
 - 실패하면 값은 기본값 (`0`, `""`, `nullptr`)
 - 직접 만든 함수는 `pair<T, error>`를 반환. `return 값;`, `return err;`, `return error("메시지");`
 - `err`는 조건에 바로 쓸 수 있고, `err.what()`은 메시지

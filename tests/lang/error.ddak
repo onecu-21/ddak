@@ -1,4 +1,4 @@
-import fs; import json; import sqlite; import regex;
+import os; import json; import sqlite; import regex;
 import "native/shape.hpp";
 struct Config { string name; int port; };
 pair<int, error> parse(string s) {
@@ -8,7 +8,7 @@ pair<int, error> parse(string s) {
     return n * 2;
 }
 pair<Config, error> load(string path) {
-    auto [text, err] = fs::read(path);
+    auto [text, err] = os::read(path);
     if (err) return error("설정: " + err.what());
     auto [j, err] = json::parse(text);
     if (err) return {{"기본", 1}, err};
@@ -20,11 +20,11 @@ int main() {
     auto [a, e1] = parse("21"); cout << a << " " << e1 << endl;
     auto [b, e2] = parse(""); cout << b << " " << e2 << endl;
     auto [c, e3] = parse("x"); cout << c << " " << (e3 ? "err" : "ok") << endl;
-    auto [t, err] = fs::read("/없는/파일");
+    auto [t, err] = os::read("/없는/파일");
     if (err) cout << "[" << t << "] " << err << endl;
     auto [n, err] = stoi("7"); cout << n << " " << (err == nullptr) << !err << endl;
-    auto [chain, err] = stoi(fs::read("/없는/파일")) + 1; cout << chain << " " << err << endl;
-    auto [err] = fs::write("/없는/x", "a"); cout << err.what().size() << (err != nullptr) << endl;
+    auto [chain, err] = stoi(os::read("/없는/파일")) + 1; cout << chain << " " << err << endl;
+    auto [err] = os::write("/없는/x", "a"); cout << err.what().size() << (err != nullptr) << endl;
     auto [err] = check(-1); cout << err << endl;
     auto [_, err] = json::parse("{"); cout << (err ? "json" : "") << endl;
     auto [cfg, err] = load("/x"); cout << cfg << " " << err << endl;

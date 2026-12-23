@@ -340,6 +340,7 @@ struct Compiler {
         }
         if (!im.quoted) {
             const char* pre = modulePrelude(im.path);
+            if (!pre && im.path == "fs") fail(im.pos, "파일 함수는 'os'에 있습니다. import os; 후 os::read(...)처럼 쓰세요");
             if (!pre) fail(im.pos, "'" + im.path + "'라는 내장 모듈이 없습니다. 내 파일이라면 import \"" + im.path + "\"; 로 쓰세요");
             auto*& b = modules["<" + im.path + ">"];
             if (!b) {

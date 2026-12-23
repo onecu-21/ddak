@@ -1,0 +1,3 @@
+// importfs.ddak:2:1: 에러: 파일 함수는 'os'에 있습니다
+import fs;
+int main() {}

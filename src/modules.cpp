@@ -30,7 +30,16 @@ static const std::map<std::string, std::string>& preludes() {
 Value parse(string s);
 string dump(Value v, int indent);
 )"},
-{"fs", R"(
+{"os", R"(
+struct Result { int code; string out; };
+vector<string> args();
+string env(string name);
+void set_env(string name, string value);
+Result run(string command);
+string cwd();
+string platform();
+int cpu_count();
+void exit(int code);
 string read(string path);
 void write(string path, string data);
 void append(string path, string data);
@@ -42,17 +51,6 @@ void mkdir(string path);
 void copy(string from, string to);
 void rename(string from, string to);
 vector<string> list(string path);
-)"},
-{"os", R"(
-struct Result { int code; string out; };
-vector<string> args();
-string env(string name);
-void set_env(string name, string value);
-Result run(string command);
-string cwd();
-string platform();
-int cpu_count();
-void exit(int code);
 )"},
 {"time", R"(
 double now();
@@ -190,8 +188,8 @@ static Slot strs(const std::vector<std::string>& v) {
 }
 static void check(Ctx* c, const std::error_code& e, const std::string& what) { if (e) rtError(c, what + ": " + e.message()); }
 
-// ---------- fs ----------
-NATIVE("fs::read") {
+// ---------- os: files ----------
+NATIVE("os::read") {
     std::ifstream f(STR(0), std::ios::binary);
     std::error_code e;
     if (!f || fs::is_directory(STR(0), e)) rtError(c, "파일을 읽을 수 없습니다: " + STR(0));
@@ -205,16 +203,16 @@ static void put(Ctx* c, Slot* a, std::ios::openmode m) {
     f.close();
     if (!f) rtError(c, "파일에 쓸 수 없습니다: " + STR(0));
 }
-NATIVE("fs::write") { put(c, a, std::ios::trunc); }
-NATIVE("fs::append") { put(c, a, std::ios::app); }
-NATIVE("fs::exists") { std::error_code e; a[0].i = fs::exists(STR(0), e); }
-NATIVE("fs::is_dir") { std::error_code e; a[0].i = fs::is_directory(STR(0), e); }
-NATIVE("fs::size") { std::error_code e; auto p = STR(0); a[0].i = (int64_t)fs::file_size(p, e); check(c, e, p); }
-NATIVE("fs::remove") { std::error_code e; auto p = STR(0); bool ok = fs::remove(p, e); check(c, e, p); if (!ok) rtError(c, "지울 파일이 없습니다: " + p); }
-NATIVE("fs::mkdir") { std::error_code e; fs::create_directories(STR(0), e); check(c, e, STR(0)); }
-NATIVE("fs::copy") { std::error_code e; fs::copy(STR(0), STR(1), fs::copy_options::overwrite_existing, e); check(c, e, STR(0)); }
-NATIVE("fs::rename") { std::error_code e; fs::rename(STR(0), STR(1), e); check(c, e, STR(0)); }
-NATIVE("fs::list") {
+NATIVE("os::write") { put(c, a, std::ios::trunc); }
+NATIVE("os::append") { put(c, a, std::ios::app); }
+NATIVE("os::exists") { std::error_code e; a[0].i = fs::exists(STR(0), e); }
+NATIVE("os::is_dir") { std::error_code e; a[0].i = fs::is_directory(STR(0), e); }
+NATIVE("os::size") { std::error_code e; auto p = STR(0); a[0].i = (int64_t)fs::file_size(p, e); check(c, e, p); }
+NATIVE("os::remove") { std::error_code e; auto p = STR(0); bool ok = fs::remove(p, e); check(c, e, p); if (!ok) rtError(c, "지울 파일이 없습니다: " + p); }
+NATIVE("os::mkdir") { std::error_code e; fs::create_directories(STR(0), e); check(c, e, STR(0)); }
+NATIVE("os::copy") { std::error_code e; fs::copy(STR(0), STR(1), fs::copy_options::overwrite_existing, e); check(c, e, STR(0)); }
+NATIVE("os::rename") { std::error_code e; fs::rename(STR(0), STR(1), e); check(c, e, STR(0)); }
+NATIVE("os::list") {
     std::error_code e;
     std::vector<std::string> v;
     fs::directory_iterator it(STR(0), e);

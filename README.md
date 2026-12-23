@@ -16,7 +16,7 @@ int main() {
 에러는 값으로 받는다. 받지 않으면 줄 번호와 함께 멈춘다.
 
 ```cpp
-auto [text, err] = fs::read("a.txt");
+auto [text, err] = os::read("a.txt");
 if (err) cout << err << endl;
 ```
 
