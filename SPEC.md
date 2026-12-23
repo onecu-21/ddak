@@ -67,13 +67,6 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 - [제안] 필수: `json`, `fs`, `os`, `time`
 - [제안] 다음: `regex`, `random`, `thread` / 나중: `sqlite`, `crypto`
 
-### `kv` 저장소
-
-- `kv::Store db("a.db");` 파일에 남는 키-값 저장소 (SQLite). `":memory:"`는 메모리에만
-- 값은 json으로 바꿀 수 있는 것 모두 (`struct`, `vector` 포함): `db.set("u", user); User u = db.get("u");`
-- 없는 키는 `null`, 기본값은 `db.get("n", 0)`
-- `has` `remove` `incr(키)` `incr(키, 수)` `keys(접두사)` `items(접두사)` `size` `clear` `close`
-
 ## 동시성 [확정: Go 방식]
 
 - [제안] `go f(x);`, `channel<T>`, `select`, `wait_group`, `mutex`
