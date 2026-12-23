@@ -34,7 +34,7 @@ struct Parser {
     }
     std::string ident(const char* what) {
         static const std::set<std::string> kw = {"if", "else", "while", "for", "return", "break", "continue", "struct",
-            "new", "true", "false", "nullptr", "import", "go", "select", "case", "default", "do"};
+            "new", "true", "false", "nullptr", "import", "go", "select", "case", "default", "do", "switch", "enum", "operator", "using", "typedef"};
         if (cur().kind != Tk::Ident || kw.count(cur().text)) fail(cur().pos, std::string(what) + " 이름이 필요합니다");
         return next().text;
     }
@@ -45,15 +45,61 @@ struct Parser {
     }
 
     // ---- types ----
+    static bool isNumWord(const Token& t) {
+        static const std::set<std::string> w = {"unsigned", "signed", "long", "short", "int", "char", "double"};
+        return t.kind == Tk::Ident && w.count(t.text);
+    }
+    std::string numType(bool& isConst) {  // unsigned long long int, long, short ...
+        bool uns = false, sgn = false;
+        int longs = 0;
+        std::string base;
+        Pos pos = cur().pos;
+        while (true) {
+            if (isNumWord(cur())) {
+                std::string w = next().text;
+                if (w == "unsigned") uns = true;
+                else if (w == "signed") sgn = true;
+                else if (w == "long") longs++;
+                else if (w == "short") base = "short";
+                else if (w != "int" || base.empty()) base = w;
+            } else if (cur().is("const")) { next(); isConst = true; }
+            else break;
+        }
+        if (base == "double") { if (uns || sgn) fail(pos, "unsigned double은 없습니다"); return "double"; }
+        if (base == "char") return uns ? "unsigned char" : "char";
+        std::string n = longs > 1 ? "long long" : longs ? "long" : base == "short" ? "short" : "int";
+        return uns ? "unsigned " + n : n;
+    }
+    std::set<std::string> typeNames;  // enums and aliases of this file, so (Name)x reads as a cast
+    void scanTypes() {
+        for (size_t i = 0; i + 2 < t.size(); i++) {
+            if (t[i].is("using") && t[i + 2].is("=")) typeNames.insert(t[i + 1].text);
+            else if (t[i].is("enum")) typeNames.insert(t[i + 1].is("class") || t[i + 1].is("struct") ? t[i + 2].text : t[i + 1].text);
+            else if (t[i].is("typedef")) { size_t j = i; while (j + 1 < t.size() && !t[j + 1].is(";")) j++; if (t[j].kind == Tk::Ident) typeNames.insert(t[j].text); }
+        }
+    }
+    bool atCast() {  // after '(': a type that can only be a type, then ')'
+        static const std::set<std::string> known = {"bool", "float", "string", "size_t", "ptrdiff_t", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t"};
+        size_t k = p;
+        while (isNumWord(t[k])) k++;
+        if (k > p) return t[k].is(")");
+        std::string n = cur().text;
+        if (cur().is("std") && peek().is("::")) { k += 2; n = t[k].text; }
+        return cur().kind == Tk::Ident && (known.count(n) || typeNames.count(n)) && t[std::min(k + 1, t.size() - 1)].is(")");
+    }
+    ExprP castTo(TypeP ty, ExprP x, Pos pos) {
+        auto e = mk(Ex::Init, pos);
+        e->type = ty;
+        e->a = {x};
+        return e;
+    }
     TypeP type() {
         auto ty = std::make_shared<TypeNode>();
         ty->pos = cur().pos;
-        while (accept("const")) ty->isConst = true;
+        while (cur().is("const") || cur().is("constexpr")) { next(); ty->isConst = true; }
         if (cur().kind != Tk::Ident) fail(cur().pos, "타입이 필요합니다");
-        std::string n = next().text;
-        if (n == "unsigned") fail(ty->pos, "unsigned 타입은 없습니다. int(64비트)를 쓰세요");
-        if (n == "long") { accept("long"); accept("int"); n = "int"; }
-        if (n == "float") n = "double";
+        if (cur().is("decltype")) fail(cur().pos, "decltype은 없습니다. 비교 함수라면 bool operator()(...)가 있는 struct를 쓰세요");
+        std::string n = isNumWord(cur()) ? numType(ty->isConst) : next().text;
         while (cur().is("::")) { next(); n += "::" + ident("타입"); }
         ty->name = n;
         if (cur().is("<")) {
@@ -232,14 +278,10 @@ struct Parser {
         }
         if (c.is("(")) {
             next();
-            static const std::set<std::string> casts = {"int", "double", "char", "bool", "float", "long"};
-            if (casts.count(cur().text) && cur().kind == Tk::Ident && (peek().is(")") || peek().is("long"))) {  // (int)x
-                auto to = mk(Ex::Name, cur().pos);
-                to->text = type()->name;
+            if (atCast()) {  // (int)x
+                TypeP ty = type();
                 expect(")");
-                auto e = mk(Ex::Call, c.pos);
-                e->a = {to, unary()};
-                return e;
+                return castTo(ty, unary(), c.pos);
             }
             ExprP e = expr();
             expect(")");
@@ -262,6 +304,32 @@ struct Parser {
             return e;
         }
         if (c.kind == Tk::Ident) {
+            if ((c.is("static_cast") || (c.is("std") && peek().is("::") && peek(2).is("static_cast"))) && peek().is("<")) {
+                next(); next();
+                TypeP ty = type();
+                expectClose();
+                expect("(");
+                ExprP x = expr();
+                expect(")");
+                return castTo(ty, x, c.pos);
+            }
+            static const std::set<std::string> generic = {"set", "unordered_set", "unordered_map", "deque", "stack", "queue", "priority_queue", "pair", "greater", "less"};
+            size_t at = c.is("std") && peek().is("::") ? 2 : 0;
+            if (generic.count(peek((int)at).text) && peek((int)at + 1).is("<")) {
+                size_t save = p, mark = split.size();
+                try {
+                    TypeP ty = type();
+                    if (cur().is("(") || cur().is("{")) {
+                        auto e = mk(Ex::Init, c.pos);
+                        e->type = ty;
+                        e->braces = cur().is("{");
+                        next();
+                        e->a = argList(e->braces ? "}" : ")");
+                        return e;
+                    }
+                } catch (CompileError&) {}
+                rewind(save, mark);  // a variable called `set` compared with something
+            }
             // vector<int>{...} / vector<int>(n)
             if ((c.text == "vector" || c.text == "map" || c.text == "channel") && peek().is("<")) {
                 auto ty = type();
@@ -303,7 +371,7 @@ struct Parser {
     bool looksLikeDecl() {
         if (cur().kind != Tk::Ident) return false;
         static const std::set<std::string> builtin = {"int", "double", "float", "bool", "char", "string", "auto", "void",
-            "vector", "map", "channel", "long", "const", "wait_group", "mutex", "unsigned"};
+            "vector", "map", "channel", "long", "short", "signed", "const", "constexpr", "wait_group", "mutex", "unsigned"};
         if (builtin.count(cur().text)) return !(peek().is("::") || peek().is("("));
         static const std::set<std::string> kw = {"if", "else", "while", "for", "return", "break", "continue", "new",
             "true", "false", "nullptr", "go", "select", "do", "delete"};
@@ -383,6 +451,36 @@ struct Parser {
         Token c = cur();
         if (c.is("{")) return block();
         if (c.is(";")) { next(); return mks(St::Block, c.pos); }
+        if (c.is("[") && peek().is("[")) {  // [[fallthrough]];
+            while (cur().kind != Tk::End && !cur().is("]")) next();
+            expect("]");
+            expect("]");
+            accept(";");
+            return mks(St::Block, c.pos);
+        }
+        if (c.is("using") || c.is("typedef")) { alias(true); return mks(St::Block, c.pos); }
+        if (c.is("enum") || c.is("struct") || c.is("class")) fail(c.pos, c.text + "은(는) 함수 밖에 선언하세요");
+        if (c.is("switch")) {
+            next();
+            auto s = mks(St::Switch, c.pos);
+            expect("(");
+            condition(*s, true);
+            s->then = mks(St::Block, cur().pos);
+            expect("{");
+            while (!accept("}")) {
+                if (cur().kind == Tk::End) fail(s->then->pos, "'{'가 닫히지 않았습니다");
+                if (cur().is("case") || cur().is("default")) {
+                    auto l = mks(St::Case, cur().pos);
+                    if (!next().is("default")) l->expr = ternary();
+                    expect(":");
+                    s->then->body.push_back(l);
+                } else {
+                    if (s->then->body.empty()) fail(cur().pos, "switch는 case로 시작해야 합니다");
+                    s->then->body.push_back(statement());
+                }
+            }
+            return s;
+        }
         if (c.is("if")) {
             next();
             auto s = mks(St::If, c.pos);
@@ -555,7 +653,108 @@ struct Parser {
     }
 
     // ---- top level ----
-    std::shared_ptr<FuncDecl> funcRest(TypeP ret, const std::string& name, Pos pos) {
+    Unit* out = nullptr;
+    std::string declName(const char* what) {  // a name or operator+
+        if (!cur().is("operator")) return ident(what);
+        Pos pos = next().pos;
+        std::string o = cur().text;
+        if (accept("(")) { expect(")"); return "operator()"; }
+        if (accept("[")) { expect("]"); return "operator[]"; }
+        static const std::set<std::string> ok = {"+", "-", "*", "/", "%", "==", "!=", "<", ">", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=",
+            "<<=", ">>=", "<<", ">>", "&", "|", "^", "~", "!", "++", "--"};
+        if (cur().kind != Tk::Punct || !ok.count(o)) fail(pos, "operator " + o + "은(는) 만들 수 없습니다");
+        next();
+        return "operator" + o;
+    }
+    void alias(bool local) {
+        AliasDecl a;
+        a.pos = cur().pos;
+        a.isPrivate = local;
+        if (next().is("typedef")) { a.type = type(); a.name = ident("타입"); }
+        else {
+            if (accept("namespace") || !peek().is("=")) {  // using namespace std;  using std::cout;
+                while (cur().kind != Tk::End && !cur().is(";")) next();
+                expect(";");
+                return;
+            }
+            a.name = ident("타입");
+            expect("=");
+            a.type = type();
+        }
+        expect(";");
+        out->aliases.push_back(a);
+    }
+    void enumDecl(bool priv) {
+        EnumDecl e;
+        next();
+        e.scoped = accept("class") || accept("struct");
+        e.isPrivate = priv;
+        e.pos = cur().pos;
+        e.name = ident("enum");
+        if (accept(":")) type();
+        expect("{");
+        while (!cur().is("}")) {
+            Param it;
+            it.pos = cur().pos;
+            it.name = ident("enum 값");
+            if (accept("=")) it.def = ternary();
+            e.items.push_back(it);
+            if (!accept(",")) break;
+        }
+        expect("}");
+        expect(";");
+        out->enums.push_back(e);
+    }
+    void member(StructDecl& sd) {
+        if (accept("public") || accept("private") || accept("protected")) { expect(":"); return; }
+        if (accept(";")) return;
+        if (accept("friend")) {  // an ordinary function written inside the struct
+            TypeP ty = type();
+            Pos np = cur().pos;
+            std::string n = declName("함수");
+            if (auto f = funcRest(ty, n, np)) out->funcs.push_back(f);
+            return;
+        }
+        if (cur().is("virtual")) fail(cur().pos, "virtual은 아직 없습니다");
+        if (cur().is("static")) fail(cur().pos, "static 멤버는 없습니다. 전역 변수나 함수를 쓰세요");
+        if (cur().is("~")) fail(cur().pos, "소멸자는 없습니다. 메모리는 GC가 정리합니다");
+        if (cur().is("using") || cur().is("typedef")) { alias(true); return; }
+        if (cur().is("enum") || cur().is("struct")) fail(cur().pos, cur().text + "은(는) struct 밖에 선언하세요");
+        bool memo = accept("memo"), expl = accept("explicit");
+        while (accept("inline")) {}
+        if (!sd.isNative && cur().text == sd.name && peek().is("(")) {
+            auto ret = std::make_shared<TypeNode>();
+            ret->pos = cur().pos;
+            ret->name = "void";
+            Pos np = next().pos;
+            if (auto m = funcRest(ret, sd.name, np, true)) { m->isExplicit = expl; sd.methods.push_back(m); }
+            return;
+        }
+        if (cur().is("operator")) fail(cur().pos, "변환 연산자는 없습니다. 메서드를 만들어 쓰세요");
+        TypeP first = type(), ty = first;
+        Pos np = cur().pos;
+        std::string n = declName("멤버");
+        if (cur().is("(")) {
+            auto m = funcRest(ty, n, np);
+            if (m) { m->memo = memo; sd.methods.push_back(m); }
+            return;
+        }
+        while (true) {
+            Param f{ty, n, np, nullptr};
+            if (accept("=")) f.def = cur().is("{") ? initList() : assign();
+            else if (cur().is("{")) f.def = initList();
+            else if (cur().is("[")) fail(cur().pos, "C 배열은 없습니다. vector<T>를 쓰세요");
+            sd.fields.push_back(f);
+            if (!accept(",")) break;
+            ty = std::make_shared<TypeNode>(*first);
+            ty->pointer = 0;
+            while (accept("*")) ty->pointer++;
+            np = cur().pos;
+            n = ident("멤버");
+        }
+        expect(";");
+    }
+    std::shared_ptr<FuncDecl> funcRest(TypeP ret, const std::string& name, Pos pos, bool ctor = false) {
         auto f = std::make_shared<FuncDecl>();
         f->pos = pos;
         f->name = name;
@@ -566,10 +765,31 @@ struct Parser {
             pa.type = type();
             pa.pos = cur().pos;
             if (cur().kind == Tk::Ident) pa.name = ident("매개변수");
+            if (accept("=")) pa.def = cur().is("{") ? initList() : assign();
+            else if (!f->params.empty() && f->params.back().def) fail(pa.pos, "기본값이 있는 인자 뒤의 인자에도 기본값이 필요합니다");
             f->params.push_back(pa);
             if (!accept(",")) break;
         }
         expect(")");
+        while (cur().is("const") || cur().is("noexcept") || cur().is("override")) if (next().is("const")) f->isConst = true;
+        f->isCtor = ctor;
+        if (ctor && accept(":")) do {
+            Pos at = cur().pos;
+            std::string n = ident("멤버");
+            auto e = mk(Ex::Init, at);
+            e->braces = cur().is("{");
+            if (!e->braces) expect("("); else next();
+            e->a = argList(e->braces ? "}" : ")");
+            f->inits.push_back({n, e});
+        } while (accept(","));
+        if (cur().is("=") && (peek().is("default") || peek().is("delete"))) {
+            next();
+            bool keep = next().is("default") && ctor;
+            expect(";");
+            if (!keep) return nullptr;  // built-in behaviour already does this
+            f->body = mks(St::Block, pos);
+            return f;
+        }
         while (cur().is("example")) {
             Example ex;
             ex.pos = next().pos;
@@ -607,11 +827,16 @@ struct Parser {
     }
     Unit unit() {
         Unit u;
+        out = &u;
+        scanTypes();
         while (cur().kind != Tk::End) {
             if (cur().is("import")) { import(u); continue; }
-            if (cur().is("using")) fail(cur().pos, "using은 필요 없습니다. 표준 기능은 전부 내장입니다");
+            if (cur().is("using") || cur().is("typedef")) { alias(false); continue; }
             if (accept(";")) continue;
             bool priv = accept("private");
+            if (cur().is("enum")) { enumDecl(priv); continue; }
+            if (cur().is("template")) fail(cur().pos, "template은 아직 없습니다");
+            if (cur().is("namespace")) fail(cur().pos, "namespace는 없습니다. 파일을 나누고 import \"파일\" as 이름; 을 쓰세요");
             if (cur().is("struct") || cur().is("class") || (prelude && cur().is("native"))) {
                 bool native = next().text == "native";
                 auto sd = std::make_shared<StructDecl>();
@@ -620,25 +845,12 @@ struct Parser {
                 sd->name = ident("struct");
                 sd->isNative = native;
                 if (native && accept(":")) sd->base = ident("struct");
+                if (accept(";")) continue;  // struct Node;
+                if (cur().is(":")) fail(cur().pos, "상속은 아직 없습니다");
                 expect("{");
                 while (!accept("}")) {
-                    if (accept("public") || accept("private")) { expect(":"); continue; }
-                    bool memo = accept("memo");
-                    TypeP ty = type();
-                    Pos np = cur().pos;
-                    std::string n = ident("멤버");
-                    if (cur().is("(")) {
-                        auto m = funcRest(ty, n, np);
-                        if (m) { m->memo = memo; sd->methods.push_back(m); }
-                    } else {
-                        while (true) {
-                            sd->fields.push_back({ty, n, np});
-                            if (!accept(",")) break;
-                            np = cur().pos;
-                            n = ident("멤버");
-                        }
-                        expect(";");
-                    }
+                    if (cur().kind == Tk::End) fail(sd->pos, "'{'가 닫히지 않았습니다");
+                    member(*sd);
                 }
                 accept(";");
                 u.structs.push_back(sd);
@@ -646,12 +858,13 @@ struct Parser {
             }
             bool memo = accept("memo");
             bool watch = accept("watch");
+            while (accept("static") || accept("inline")) {}
             if (cur().kind != Tk::Ident) fail(cur().pos, "함수, struct, 전역 변수, import만 올 수 있습니다");
-            if (peek().kind == Tk::Ident || peek().is("<") || peek().is("::") || peek().is("*") || peek().is("&") || cur().is("const") || cur().is("long")) {
+            if (peek().kind == Tk::Ident || peek().is("<") || peek().is("::") || peek().is("*") || peek().is("&") || cur().is("const") || cur().is("constexpr") || isNumWord(cur())) {
                 size_t save = p;
                 TypeP ty = type();
                 Pos np = cur().pos;
-                std::string n = ident("함수 또는 변수");
+                std::string n = declName("함수 또는 변수");
                 bool isFunc = cur().is("(") && !watch;
                 if (isFunc) {
                     // `T x(args);` global vs function: a function has typed params

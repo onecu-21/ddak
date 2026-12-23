@@ -32,7 +32,7 @@ int main() {
     cout << 3.14159:.2 << "|" << 42:6 << "|" << 42:06 << "|" << 2.5:8.3 << "|" << "가":4 << "|" << -5:04 << endl;
     bool ok = true; ok = ok && a > 3;
     cout << ok << " " << (ok ? 1 : 2.5) << endl;
-    int big = 9223372036854775807; big++;
+    long long big = 9223372036854775807; big++;
     cout << big << " " << LIMIT << endl;
     { int a = 1; cout << a; } cout << a << endl;
     int q = 3, r = 4; swap(q, r); cout << q << r << endl;

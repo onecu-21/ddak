@@ -20,6 +20,8 @@ auto [text, err] = os::read("a.txt");
 if (err) cout << err << endl;
 ```
 
+자료구조, 생성자, 연산자 오버로딩, `switch`, 숫자 타입은 C++과 같다. 예제는 [examples/dijkstra.ddak](examples/dijkstra.ddak).
+
 ## 빌드
 
 Debian 13 기준:

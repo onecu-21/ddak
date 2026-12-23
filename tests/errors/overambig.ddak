@@ -1,0 +1,2 @@
+// overambig.ddak:2:90: 에러: 'f' 호출이 애매합니다
+int f(int a, double b){return 1;} int f(double a, int b){return 2;} int main(){ cout << f(1, 1); }

@@ -51,6 +51,9 @@ std::vector<Token> lex(const std::string& s, int fileId) {
             if (c == '0' && j + 1 < s.size() && (s[j + 1] == 'x' || s[j + 1] == 'X')) {
                 j += 2;
                 while (j < s.size() && (std::isxdigit((unsigned char)s[j]) || s[j] == '\'')) j++;
+            } else if (c == '0' && j + 1 < s.size() && (s[j + 1] == 'b' || s[j + 1] == 'B')) {
+                j += 2;
+                while (j < s.size() && (s[j] == '0' || s[j] == '1' || s[j] == '\'')) j++;
             } else {
                 while (j < s.size() && (std::isdigit((unsigned char)s[j]) || s[j] == '\'')) j++;
                 if (j < s.size() && s[j] == '.') { isFloat = true; j++; while (j < s.size() && std::isdigit((unsigned char)s[j])) j++; }
@@ -62,7 +65,9 @@ std::vector<Token> lex(const std::string& s, int fileId) {
             }
             t.kind = isFloat ? Tk::Float : Tk::Int;
             for (size_t k = i; k < j; k++) if (s[k] != '\'') t.text += s[k];
-            while (j < s.size() && (s[j] == 'L' || s[j] == 'l' || s[j] == 'u' || s[j] == 'U')) j++;
+            // The suffix decides the type: 1LL, 1u, 1.5f
+            while (j < s.size() && std::strchr(isFloat ? "fFlL" : "lLuU", s[j])) t.text += (char)std::tolower((unsigned char)s[j++]);
+            if (j < s.size() && isId(s[j])) fail(pos(j), "숫자 뒤에 '" + std::string(1, s[j]) + "'이(가) 붙어 있습니다");
             i = j;
         } else if (isId(c)) {
             size_t j = i;

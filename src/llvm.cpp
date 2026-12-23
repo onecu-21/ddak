@@ -71,7 +71,9 @@ struct Gen {
             case OP_CLOSURE: case OP_NEWSTRUCT: case OP_NEWVEC: range(i.b, i.c); m(i.a); break;
             case OP_SELECT: range(i.a, std::max(2, 2 * i.c)); break;
             case OP_VECGET: case OP_VECADDR: case OP_SGETC: case OP_SSETC: case OP_FIELD: case OP_FIELDADDR:
-            case OP_GLOBAL: case OP_DIVI: case OP_MODI: case OP_NULLCHK: break;
+            case OP_GLOBAL: case OP_DIVI: case OP_MODI: case OP_DIVU: case OP_MODU: case OP_NULLCHK: break;
+            case OP_PRINT: m(i.a); m(i.b < 0 ? -i.b - 1 : -1); break;
+            case OP_ENDL: m(i.b < 0 ? -i.b - 1 : -1); break;
             default: if (i.op >= OP_FIRST_HELPER) { m(i.a); m(i.b); m(i.c); }
         }
     }
@@ -82,6 +84,12 @@ struct Gen {
         else if (v->getType()->isDoubleTy()) v = B.CreateBitCast(v, i64);
         else if (v->getType()->isPointerTy()) v = B.CreatePtrToInt(v, i64);
         B.CreateStore(v, mem[r] ? slot(r) : loc[r]);
+    }
+    Value* wrap(Value* v, int64_t code) {
+        if (!code) return v;
+        auto* t = B.getIntNTy((unsigned)std::abs(code));
+        v = B.CreateTrunc(v, t);
+        return code < 0 ? B.CreateSExt(v, i64) : B.CreateZExt(v, i64);
     }
     Value* getF(int r) { return B.CreateBitCast(get(r), f64); }
     Value* getP(int r) { return B.CreateIntToPtr(get(r), ptr); }
@@ -163,8 +171,24 @@ struct Gen {
             case OP_SHRI: set(i.a, B.CreateAShr(get(i.b), B.CreateAnd(get(i.c), 63))); break;
             case OP_INVI: set(i.a, B.CreateNot(get(i.b))); break;
             case OP_I2F: set(i.a, B.CreateSIToFP(get(i.b), f64)); break;
-            case OP_F2I: set(i.a, B.CreateIntrinsic(Intrinsic::fptosi_sat, {i64, f64}, {getF(i.b)})); break;
-            case OP_TRUNC8: set(i.a, B.CreateSExt(B.CreateTrunc(get(i.b), i8), i64)); break;
+            case OP_F2I: {
+                auto* t = i.imm == 1 ? B.getInt32Ty() : i64;
+                Value* v = B.CreateIntrinsic(Intrinsic::fptosi_sat, {t, f64}, {getF(i.b)});
+                if (i.imm == 2)  // unsigned 64-bit: only values from 2^63 up need the unsigned conversion
+                    v = B.CreateSelect(B.CreateFCmpOGE(getF(i.b), ConstantFP::get(f64, 9223372036854775808.0)), B.CreateIntrinsic(Intrinsic::fptoui_sat, {i64, f64}, {getF(i.b)}), v);
+                set(i.a, B.CreateSExt(v, i64));
+                break;
+            }
+            case OP_ADDW: set(i.a, wrap(B.CreateAdd(get(i.b), get(i.c)), -32)); break;
+            case OP_SUBW: set(i.a, wrap(B.CreateSub(get(i.b), get(i.c)), -32)); break;
+            case OP_MULW: set(i.a, wrap(B.CreateMul(get(i.b), get(i.c)), -32)); break;
+            case OP_INCW: set(i.a, wrap(B.CreateAdd(get(i.a), B.getInt64(i.imm)), -32)); break;
+            case OP_WRAP: set(i.a, wrap(get(i.b), i.imm)); break;
+            case OP_LTU: set(i.a, B.CreateICmpULT(get(i.b), get(i.c))); break;
+            case OP_LEU: set(i.a, B.CreateICmpULE(get(i.b), get(i.c))); break;
+            case OP_SHRU: set(i.a, B.CreateLShr(get(i.b), B.CreateAnd(get(i.c), 63))); break;
+            case OP_U2F: set(i.a, B.CreateUIToFP(get(i.b), f64)); break;
+            case OP_F32: set(i.a, B.CreateFPExt(B.CreateFPTrunc(getF(i.b), B.getFloatTy()), f64)); break;
             case OP_JMP: B.CreateBr(bb[i.imm]); return false;
             case OP_JZ: next(B.CreateICmpEQ(get(i.a), B.getInt64(0)), true); break;
             case OP_JNZ: next(B.CreateICmpNE(get(i.a), B.getInt64(0)), true); break;
@@ -186,6 +210,13 @@ struct Gen {
                 Value* neg = B.CreateICmpEQ(y, B.getInt64(-1));
                 Value* safe = B.CreateSelect(neg, B.getInt64(1), y);
                 set(i.a, B.CreateSelect(neg, div ? B.CreateNeg(x) : z, div ? B.CreateSDiv(x, safe) : B.CreateSRem(x, safe)));
+                break;
+            }
+            case OP_DIVU: case OP_MODU: {
+                Value *x = get(i.b), *y = get(i.c), *z = B.getInt64(0);
+                bool div = i.op == OP_DIVU;
+                guard(B.CreateICmpNE(y, z), i, div ? 0 : 1, z, z);
+                set(i.a, div ? B.CreateUDiv(x, y) : B.CreateURem(x, y));
                 break;
             }
             case OP_NULLCHK: guard(B.CreateICmpNE(get(i.a), B.getInt64(0)), i, 2, B.getInt64(0), B.getInt64(0)); break;

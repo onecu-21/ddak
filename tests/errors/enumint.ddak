@@ -1,0 +1,2 @@
+// enumint.ddak:2:39: 에러: int을(를) C(으)로 바꿀 수 없습니다
+enum class C { A }; int main(){ C c = 0; }

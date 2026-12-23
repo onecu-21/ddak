@@ -54,7 +54,7 @@ template <class E> struct DdakPrimVec<std::vector<E>> : std::bool_constant<std::
 template <class T> struct DdakIsFn : std::false_type {};
 template <class R, class... A> struct DdakIsFn<std::function<R(A...)>> : std::true_type {};
 template <class T> constexpr int ddak_kind() {
-    return std::is_same_v<T, bool> ? 1 : std::is_same_v<T, char> ? 2 : std::is_floating_point_v<T> ? 4 : std::is_same_v<T, std::string> ? 5 : 3;
+    return std::is_same_v<T, bool> ? 1 : std::is_same_v<T, char> ? 2 : std::is_floating_point_v<T> ? 4 : std::is_same_v<T, std::string> ? 5 : (std::is_signed_v<T> ? 100 : 200) + 8 * (int)sizeof(T);
 }
 template <class T> decltype(auto) ddak_from(DSlot& s);
 template <class T> void ddak_ret(DSlot& s, T&& v);

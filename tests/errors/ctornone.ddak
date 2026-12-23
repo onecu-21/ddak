@@ -1,0 +1,2 @@
+// ctornone.ddak:2:55: 에러: P에는 기본 생성자가 없습니다
+struct P { int x; P(int x) : x(x) {} }; int main(){ P p; }

@@ -1,0 +1,2 @@
+// setkey.ddak:2:38: 에러: P을(를) set의 키로 쓰려면
+struct P { int x; }; int main(){ set<P> s; }

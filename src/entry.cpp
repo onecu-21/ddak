@@ -32,7 +32,9 @@ void ddakJitSymbols(void (*def)(void*, const char*, void*), void* u) {
 // ---------- used by generated C++ interop code ----------
 extern "C" void* ddak_mkstr(const char* p, unsigned long n) { return mkStr(p, n); }
 extern "C" const char* ddak_strdata(void* s, unsigned long* n) { *n = ((Str*)s)->len; return ((Str*)s)->data; }
-extern "C" void* ddak_mkvec(int kind, unsigned long n, Slot** d) { Vec* v = mkVec(vecOf((K)kind), (int64_t)n); *d = v->data; return v; }
+extern "C" void* ddak_mkvec(int kind, unsigned long n, Slot** d) {
+    // kinds from 100 up are integers: 100 + bits, 200 + bits when unsigned
+    Vec* v = mkVec(kind >= 100 ? vecOfInt(kind % 100, kind >= 200) : vecOf((K)kind), (int64_t)n); *d = v->data; return v; }
 extern "C" Slot* ddak_vecdata(void* v, unsigned long* n) { *n = ((Vec*)v)->len; return ((Vec*)v)->data; }
 extern "C" void* ddak_object(unsigned long size, void (*destroy)(void*)) {
     if (!destroy) return GC_MALLOC_UNCOLLECTABLE(size);  // held by C++ callbacks the GC cannot see

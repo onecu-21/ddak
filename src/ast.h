@@ -18,7 +18,7 @@ struct TypeNode {
     bool isConst = false;
 };
 
-struct Param { TypeP type; std::string name; Pos pos; };
+struct Param { TypeP type; std::string name; Pos pos; ExprP def; };  // def: default argument or member initializer
 
 enum class Ex {
     Int, Float, Str, Char, Bool, Null, Name,
@@ -33,7 +33,8 @@ enum class Ex {
     New,        // type, a = args, braces
     Init,       // {a...}  optional type for Name{...}
     Lambda,     // params, body, capture
-    Fmt         // a[0] : format (cout only)
+    Fmt,        // a[0] : format (cout only)
+    Done        // already evaluated by the compiler: reg, vtype, owned
 };
 
 struct Expr {
@@ -49,11 +50,15 @@ struct Expr {
     StmtP body;
     char capture = 0;  // '=', '&', 0
     TypeP retType;
+    // Done
+    int reg = -1;
+    void* vtype = nullptr;
+    bool owned = false;
 };
 
 enum class St {
     Block, Decls, Var, Expr, If, While, DoWhile, For, RangeFor, Return, Break, Continue,
-    Go, Send, Select, Input, Binding
+    Go, Send, Select, Input, Binding, Switch, Case  // Case: a label inside a switch body, default when expr is null
 };
 
 struct SelectCase {
@@ -92,6 +97,9 @@ struct FuncDecl {
     StmtP body;
     bool memo = false;
     bool isPrivate = false;
+    bool isConst = false;                                // member function: ... const
+    bool isCtor = false, isExplicit = false;
+    std::vector<std::pair<std::string, ExprP>> inits;    // constructor: x(a), y{b}
     std::vector<Example> examples;
 };
 
@@ -104,6 +112,15 @@ struct StructDecl {
     std::vector<Param> fields;
     std::vector<std::shared_ptr<FuncDecl>> methods;
 };
+
+struct EnumDecl {
+    Pos pos;
+    std::string name;
+    bool scoped = false;         // enum class
+    bool isPrivate = false;
+    std::vector<Param> items;    // name, def = value
+};
+struct AliasDecl { Pos pos; std::string name; TypeP type; bool isPrivate = false; };
 
 struct Import {
     Pos pos;
@@ -118,5 +135,7 @@ struct Unit {
     std::vector<Import> imports;
     std::vector<std::shared_ptr<StructDecl>> structs;
     std::vector<std::shared_ptr<FuncDecl>> funcs;
+    std::vector<EnumDecl> enums;
+    std::vector<AliasDecl> aliases;
     std::vector<std::pair<StmtP, bool>> globals;  // Var stmt, isPrivate
 };

@@ -1,0 +1,75 @@
+enum Dir { UP, DOWN = 5, LEFT };
+enum class Color { Red, Green = 10, Blue };
+struct Vec2 {
+    double x = 0, y = 0;
+    Vec2() {}
+    Vec2(double x, double y) : x(x), y(y) {}
+    Vec2 operator+(const Vec2& o) const { return Vec2(x + o.x, y + o.y); }
+    Vec2 operator-() const { return {-x, -y}; }
+    Vec2& operator+=(const Vec2& o) { x += o.x; y += o.y; return *this; }
+    bool operator==(const Vec2& o) const { return x == o.x && y == o.y; }
+    double len2() const { return x * x + y * y; }
+};
+Vec2 operator*(const Vec2& a, double k) { return {a.x * k, a.y * k}; }
+Vec2 operator*(double k, const Vec2& a) { return a * k; }
+ostream& operator<<(ostream& os, const Vec2& v) { return os << "(" << v.x << ", " << v.y << ")"; }
+istream& operator>>(istream& is, Vec2& v) { is >> v.x >> v.y; return is; }
+struct Matrix {
+    int n; vector<vector<long long>> a;
+    Matrix(int n, bool id = false) : n(n), a(n, vector<long long>(n)) { if (id) for (int i = 0; i < n; i++) a[i][i] = 1; }
+    vector<long long>& operator[](int i) { return a[i]; }
+    const vector<long long>& operator[](int i) const { return a[i]; }
+    long long& operator()(int i, int j) { return a[i][j]; }
+    friend Matrix operator*(const Matrix& l, const Matrix& r) {
+        Matrix m(l.n);
+        for (int i = 0; i < l.n; i++) for (int j = 0; j < l.n; j++) for (int k = 0; k < l.n; k++) m[i][j] = (m[i][j] + l[i][k] * r[k][j]) % 1000000007;
+        return m;
+    }
+};
+struct Counter {
+    int n = 3; string name = "c" + to_string(7); vector<int> v = {1, 2}; Counter* next = nullptr;
+    Counter& operator++() { n++; return *this; }
+    explicit Counter(int k) : n(k) {}
+    Counter() : Counter(42) { name += "!"; }
+};
+struct Opt { int a = 1; int b = 2; string s = "s"; };
+struct Fraction { int p, q; Fraction(int p = 0, int q = 1) : p(p), q(q) {} Fraction operator+(const Fraction& o) const { return Fraction(p * o.q + o.p * q, q * o.q); } bool operator<(const Fraction& o) const { return (long long)p * o.q < (long long)o.p * q; } };
+int area(int a) { return a * a; }
+int area(int a, int b) { return a * b; }
+double area(double r) { return r * 3; }
+string kind(int) { return "int"; }
+string kind(long long) { return "ll"; }
+string kind(double) { return "double"; }
+string kind(const string& s) { return "string"; }
+string kind(char) { return "char"; }
+string kind(bool) { return "bool"; }
+string kind(const vector<int>& v) { return "vec"; }
+int add(int a, int b = 10, int c = 100) { return a + b + c; }
+int& pick(vector<int>& v, int i) { return v[i]; }
+string day(int d) {
+    switch (d) { case 0: case 6: return "end"; case 1: return "mon"; default: return "mid"; }
+}
+int fall(int x) { int r = 0; switch (x) { case 1: r += 1; case 2: r += 2; break; case 3: { int y = 7; r = y; break; } default: r = -1; case 9: r += 100; } return r; }
+string col(Color c) { switch (c) { case Color::Red: return "R"; case Color::Green: return "G"; case Color::Blue: return "B"; } return "?"; }
+int main() {
+    Vec2 a(1, 2), b{3, 4}, z; cout << a + b << " " << -a << " " << a * 2 << " " << 2 * a << " " << z << " " << (a == Vec2(1, 2)) << (a != b) << endl;
+    a += b; a += b; cout << a << " " << a.len2() << endl; a = a + Vec2(1, 1); cout << a << endl;
+    Vec2 in; cin >> in; cout << in << endl;
+    Matrix f(2); f[0][0] = f[0][1] = f[1][0] = 1; Matrix r(2, true); for (int e = 90; e; e >>= 1) { if (e & 1) r = r * f; f = f * f; } cout << r[0][1] << " " << r(1, 1) << endl; r(1, 1) = 5; r(0, 0)++; cout << r[1][1] << " " << r[0][0] << endl;
+    Counter c; ++c; ++c; cout << c.n << c.name << c.v.size() << (c.next == nullptr) << endl; Counter k(5); cout << k.n << k.name << endl; vector<Counter> cs(2); cout << cs[1].n << cs[1].name << endl;
+    map<string, Counter> mc; mc["q"].n++; cout << mc["q"].n << mc["w"].name << endl; Counter* pc = new Counter(9); pc->next = new Counter(); cout << pc->next->n << endl;
+    Opt o; Opt o2 = {5}; Opt o3{7, 8, "t"}; cout << o.a << o.b << o.s << o2.a << o2.b << o3.b << o3.s << endl;
+    Fraction h(1, 2); Fraction t = h + 1; cout << t.p << "/" << t.q << " " << (h < t) << (h < 3) << endl; vector<Fraction> fs = {{3, 4}, {1, 9}, 2}; sort(fs.begin(), fs.end()); for (auto& x : fs) cout << x.p << "/" << x.q << " "; cout << endl;
+    cout << area(3) << " " << area(3, 4) << " " << area(1.5) << endl;
+    short sh = 1; float fl = 1; cout << kind(1) << kind(1LL) << kind(1.5) << kind(string("s")) << kind('c') << kind(true) << kind(sh) << kind(fl) << kind(vector<int>{1}) << endl;
+    cout << add(1) << " " << add(1, 2) << " " << add(1, 2, 3) << endl;
+    vector<int> v = {1, 2, 3}; pick(v, 1) = 50; pick(v, 2)++; pick(v, 0) += 9; int& ref = pick(v, 0); ref = 77; cout << v[0] << v[1] << v[2] << endl;
+    for (int i = 0; i < 7; i++) cout << day(i) << " "; cout << endl; for (int x : {1, 2, 3, 4, 9}) cout << fall(x) << " "; cout << endl;
+    cout << col(Color::Red) << col(Color::Blue) << (int)Color::Blue << static_cast<int>(Color::Green) << (Color::Red == Color::Red) << (Color::Red < Color::Blue) << (Color(10) == Color::Green) << endl;
+    Dir d = LEFT; int di = d; cout << d << di << UP + 1 << (d == Dir::LEFT) << (Dir)5 << endl; map<Color, int> byc; byc[Color::Blue] = 3; byc[Color::Red]++; cout << byc.size() << byc[Color::Blue] << endl;
+    int loops = 0; for (int i = 0; i < 10; i++) { switch (i % 3) { case 0: continue; case 1: break; default: loops += 10; } loops++; } cout << loops << endl;
+    char op = '+'; switch (op) { case '-': cout << "minus"; break; case '+': cout << "plus"; break; } cout << endl;
+    cout << fixed << setprecision(3) << 3.14159 << " " << 2.0 << " " << 1e6 << " " << 7 << endl; cout << setprecision(0) << 2.5 << " " << 3.5 << endl;
+    cout << defaultfloat << setprecision(6) << 3.14159265 << " " << 1e10 << " " << setw(6) << 42 << "|" << left << setw(6) << "ab" << "|" << right << setfill('0') << setw(5) << 42 << endl;
+    cout << hex << 255 << " " << -1 << dec << " " << oct << 8 << dec << " " << boolalpha << true << noboolalpha << true << " " << scientific << 12345.678 << endl;
+}

@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 #include <unistd.h>
 #include <iostream>
 
@@ -15,13 +16,21 @@ std::string Type::str() const {
     switch (k) {
         case K::Void: return "void";
         case K::Bool: return "bool";
-        case K::Char: return "char";
-        case K::Int: return "int";
-        case K::Double: return "double";
+        case K::Char: return uns ? "unsigned char" : "char";
+        case K::Int: return std::string(uns ? "unsigned " : "") + (bits == 64 ? "long long" : bits == 16 ? "short" : "int");
+        case K::ULong: return "unsigned long long";
+        case K::Double: return bits == 32 ? "float" : "double";
         case K::String: return "string";
-        case K::Vector: return "vector<" + elem->str() + ">";
-        case K::Map: return "map<" + key->str() + ", " + elem->str() + ">";
-        case K::Struct: case K::Foreign: case K::Native: return name;
+        case K::Vector:
+            if (order) return name + "<" + elem->str() + ", vector<" + elem->str() + ">, " + (order == 1 ? "greater<" + elem->str() + ">" : cmpT->str()) + ">";
+            return (name.empty() ? "vector" : name) + "<" + elem->str() + ">";
+        case K::Map: case K::Set: {
+            std::string s = hash ? "unordered_" : "";
+            s += k == K::Set ? "set<" + key->str() : "map<" + key->str() + ", " + elem->str();
+            if (order) s += ", " + (order == 1 ? "greater<" + key->str() + ">" : cmpT->str());
+            return s + ">";
+        }
+        case K::Struct: case K::Foreign: case K::Native: case K::Enum: case K::Stream: return name;
         case K::Pointer: return elem->str() + "*";
         case K::Error: return "error";
         case K::Channel: return "channel<" + elem->str() + ">";
@@ -38,15 +47,76 @@ std::string Type::str() const {
     return "?";
 }
 
-bool SlotLess::operator()(const Slot& a, const Slot& b) const {
-    if (k == K::String) {
-        auto *x = (Str*)a.p, *y = (Str*)b.p;
-        int r = std::memcmp(x->data, y->data, std::min(x->len, y->len));
-        return r ? r < 0 : x->len < y->len;
-    }
-    if (k == K::Double) return a.d < b.d;
-    return a.i < b.i;
+// ---------- ordering, hashing ----------
+Slot userCall(int fn, std::initializer_list<Slot> args) {
+    Ctx* c = currentCtx();
+    Function* f = gProg->funcs[fn];
+    Slot r[8] = {};
+    size_t i = 0;
+    for (Slot x : args) r[i++] = x;
+    Slot* end = std::exchange(c->regsEnd, r);  // no room here, so ddakCall moves the arguments to a fresh register chunk
+    int64_t line = c->line, file = c->file;
+    ddakCall(c, f, r);
+    c->regsEnd = end;
+    c->line = line;
+    c->file = file;
+    return r[0];
 }
+// Parameters taken by value belong to the callee.
+static Slot argFor(Function* f, int i, Type* t, Slot x) { return i < (int)f->refs.size() && f->refs[i] == 'v' ? deepCopy(t, x) : x; }
+static bool userCmp(int fn, Type* t, Slot a, Slot b) { auto* f = gProg->funcs[fn]; return userCall(fn, {argFor(f, 0, t, a), argFor(f, 1, t, b)}).i != 0; }
+
+int slotCmp(Type* t, Slot x, Slot y) {
+    switch (t->k) {
+        case K::String: {
+            auto *p = (Str*)x.p, *q = (Str*)y.p;
+            int r = std::memcmp(p->data, q->data, std::min(p->len, q->len));
+            return r ? r : p->len < q->len ? -1 : p->len > q->len;
+        }
+        case K::Vector: {
+            auto *p = (Vec*)x.p, *q = (Vec*)y.p;
+            for (int64_t i = 0; i < std::min(p->len, q->len); i++) if (int r = slotCmp(t->elem, p->data[i], q->data[i])) return r;
+            return p->len < q->len ? -1 : p->len > q->len;
+        }
+        case K::Struct:
+            if (t->lessFn >= 0) return userCmp(t->lessFn, t, x, y) ? -1 : userCmp(t->lessFn, t, y, x);
+            for (size_t i = 0; i < t->fields.size(); i++) if (int r = slotCmp(t->fields[i], ((StructObj*)x.p)->f[i], ((StructObj*)y.p)->f[i])) return r;
+            return 0;
+        case K::Double: return slotLess(t, x, y) ? -1 : slotLess(t, y, x);
+        case K::ULong: return (uint64_t)x.i < (uint64_t)y.i ? -1 : x.i != y.i;
+        default: return x.i < y.i ? -1 : x.i > y.i;
+    }
+}
+bool slotLess(Type* t, Slot x, Slot y) {
+    switch (t->k) {
+        case K::Double: return x.d < y.d || (y.d != y.d && x.d == x.d);  // NaN goes last, so the order stays consistent
+        case K::ULong: return (uint64_t)x.i < (uint64_t)y.i;
+        case K::Struct: if (t->lessFn >= 0) return userCmp(t->lessFn, t, x, y); [[fallthrough]];
+        case K::String: case K::Vector: return slotCmp(t, x, y) < 0;
+        default: return x.i < y.i;
+    }
+}
+bool Order::operator()(const Slot& a, const Slot& b) const {
+    Type* e = c->k == K::Vector ? c->elem : c->key;
+    if (!c->order) return slotLess(e, a, b);
+    if (c->order == 1) return slotLess(e, b, a);
+    if (!c->cmpObj) { auto* o = (Slot*)GC_MALLOC_UNCOLLECTABLE(sizeof(Slot)); *o = defaultVal(c->cmpT); c->cmpObj = o; }
+    int fn = c->cmpT->callFn;
+    auto* f = gProg->funcs[fn];
+    return userCall(fn, {*(Slot*)c->cmpObj, argFor(f, 1, e, a), argFor(f, 2, e, b)}).i != 0;
+}
+static size_t hashOf(Type* t, Slot s) {
+    auto mix = [](size_t h, size_t x) { return (h ^ x) * 0x9E3779B97F4A7C15ull + (h >> 29); };
+    switch (t->k) {
+        case K::String: return std::hash<std::string_view>()({((Str*)s.p)->data, (size_t)((Str*)s.p)->len});
+        case K::Double: return s.d == 0 ? 0 : std::hash<double>()(s.d);
+        case K::Vector: { size_t h = 1; for (int64_t i = 0; i < ((Vec*)s.p)->len; i++) h = mix(h, hashOf(t->elem, ((Vec*)s.p)->data[i])); return h; }
+        case K::Struct: { size_t h = 2; for (size_t i = 0; i < t->fields.size(); i++) h = mix(h, hashOf(t->fields[i], ((StructObj*)s.p)->f[i])); return h; }
+        default: { uint64_t x = s.i; x ^= x >> 32; return x * 0x9E3779B97F4A7C15ull >> 7; }
+    }
+}
+size_t SlotHash::operator()(const Slot& a) const { return hashOf(t, a); }
+bool SlotEq::operator()(const Slot& a, const Slot& b) const { return deepEq(t, a, b); }
 
 // ---------- strings ----------
 Str* mkStr(const char* s, size_t n) {
@@ -75,7 +145,7 @@ Vec* mkVec(Type* t, int64_t n) {
     auto* v = (Vec*)GC_MALLOC(sizeof(Vec));
     v->t = t;
     v->len = v->cap = n;
-    bool atomic = !t->elem->isObj() && (t->elem->k == K::Int || t->elem->k == K::Double || t->elem->k == K::Bool || t->elem->k == K::Char);
+    bool atomic = !t->elem->isObj() && (t->elem->k == K::Int || t->elem->k == K::ULong || t->elem->k == K::Enum || t->elem->k == K::Double || t->elem->k == K::Bool || t->elem->k == K::Char);
     v->data = n ? (Slot*)(atomic ? GC_MALLOC_ATOMIC(n * sizeof(Slot)) : GC_MALLOC(n * sizeof(Slot))) : nullptr;
     if (atomic && n) std::memset(v->data, 0, n * sizeof(Slot));
     return v;
@@ -87,6 +157,7 @@ void vecPush(Vec* v, Slot x) {
         if (v->len) std::memcpy(n->data, v->data, v->len * sizeof(Slot));
         v->data = n->data;
         v->cap = cap;
+        v->front = 0;
     }
     v->data[v->len++] = x;
 }
@@ -100,8 +171,11 @@ Slot defaultVal(Type* t) {
     switch (t->k) {
         case K::String: return SP(mkStr("", 0));
         case K::Vector: return SP(mkVec(t, 0));
-        case K::Map: return SP(new (GC) MapObj(t));
+        case K::Map: case K::Set: return t->hash ? SP(new (GC) HashObj(t)) : SP(new (GC) MapObj(t));
+        case K::Stream: return SI(1);
         case K::Struct: {
+            if (t->newFn >= 0) return userCall(t->newFn, {});
+            if (t->rawFn >= 0) return userCall(t->rawFn, {});
             auto* o = mkStruct(t);
             for (size_t i = 0; i < t->fields.size(); i++) o->f[i] = defaultVal(t->fields[i]);
             return SP(o);
@@ -124,11 +198,12 @@ Slot deepCopy(Type* t, Slot s) {
             else if (v->len) std::memcpy(n->data, v->data, v->len * sizeof(Slot));
             return SP(n);
         }
-        case K::Map: {
-            auto* m = (MapObj*)s.p;
-            auto* n = new (GC) MapObj(m->t);
-            for (auto& [k, v] : m->m) n->m.emplace_hint(n->m.end(), deepCopy(t->key, k), deepCopy(t->elem, v));
-            return SP(n);
+        case K::Map: case K::Set: {
+            Slot n = defaultVal(*(Type**)s.p);
+            onMaps(n.p, s.p, [&](auto& to, auto& from) {
+                for (auto& [k, v] : from) to.emplace_hint(to.end(), deepCopy(t->key, k), deepCopy(t->elem, v));
+            });
+            return n;
         }
         case K::Struct: {
             auto* o = (StructObj*)s.p;
@@ -153,14 +228,14 @@ bool deepEq(Type* t, Slot a, Slot b) {
             for (int64_t i = 0; i < x->len; i++) if (!deepEq(t->elem, x->data[i], y->data[i])) return false;
             return true;
         }
-        case K::Map: {
-            auto *x = (MapObj*)a.p, *y = (MapObj*)b.p;
-            if (x->m.size() != y->m.size()) return false;
-            for (auto i = x->m.begin(), j = y->m.begin(); i != x->m.end(); ++i, ++j)
-                if (!deepEq(t->key, i->first, j->first) || !deepEq(t->elem, i->second, j->second)) return false;
-            return true;
-        }
+        case K::Map: case K::Set:
+            return onMaps(a.p, b.p, [&](auto& x, auto& y) {
+                if (x.size() != y.size()) return false;
+                for (auto& [k, v] : x) { auto j = y.find(k); if (j == y.end() || !deepEq(t->elem, v, j->second)) return false; }
+                return true;
+            });
         case K::Struct: {
+            if (t->eqFn >= 0) return userCmp(t->eqFn, t, a, b);
             auto *x = (StructObj*)a.p, *y = (StructObj*)b.p;
             for (size_t i = 0; i < t->fields.size(); i++) if (!deepEq(t->fields[i], x->f[i], y->f[i])) return false;
             return true;
@@ -169,13 +244,27 @@ bool deepEq(Type* t, Slot a, Slot b) {
     }
 }
 
+NumFmt gNumFmt;
 std::string display(Type* t, Slot s, bool nested) {
     char buf[64];
     switch (t->k) {
         case K::Bool: return nested ? (s.i ? "true" : "false") : (s.i ? "1" : "0");  // same as C++ cout
         case K::Char: return nested ? std::string("'") + char(s.i) + "'" : std::string(1, char(s.i));
         case K::Int: return std::to_string(s.i);
-        case K::Double: snprintf(buf, sizeof buf, "%g", s.d); return buf;
+        case K::ULong: return std::to_string((uint64_t)s.i);
+        case K::Double: {
+            char f[] = {'%', '.', '*', gNumFmt.conv, 0}, big[512];
+            snprintf(big, sizeof big, f, std::min(gNumFmt.prec, 100), s.d);
+            return big;
+        }
+        case K::Enum:
+            if (!t->uns) for (size_t i = 0; i < t->values.size(); i++) if (t->values[i] == s.i) return t->fieldNames[i];
+            return std::to_string(s.i);
+        case K::Set: {
+            std::string o = "{";
+            onMap(s.p, [&](auto& m) { for (auto& kv : m) o += (o.size() > 1 ? ", " : "") + display(t->key, kv.first, true); });
+            return o + "}";
+        }
         case K::String: return nested ? "\"" + toStd(s) + "\"" : toStd(s);
         case K::Vector: {
             auto* v = (Vec*)s.p;
@@ -185,12 +274,7 @@ std::string display(Type* t, Slot s, bool nested) {
         }
         case K::Map: {
             std::string o = "{";
-            bool first = true;
-            for (auto& [k, v] : ((MapObj*)s.p)->m) {
-                if (!first) o += ", ";
-                first = false;
-                o += display(t->key, k, true) + ": " + display(t->elem, v, true);
-            }
+            onMap(s.p, [&](auto& m) { for (auto& kv : m) o += (o.size() > 1 ? ", " : "") + display(t->key, kv.first, true) + ": " + display(t->elem, kv.second, true); });
             return o + "}";
         }
         case K::Struct: {
@@ -219,12 +303,24 @@ Type* findType(K k, const std::string& name) {
     return nullptr;
 }
 Type* vecOf(K e) {
-    for (auto* t : gProg->types) if (t->k == K::Vector && t->elem->k == e) return t;
+    for (auto* t : gProg->types) if (t->k == K::Vector && t->name.empty() && t->elem->k == e) return t;
     auto* el = new Type;
     el->k = e;
+    if (e == K::Int) el->bits = 32;
     auto* v = new Type;
     v->k = K::Vector;
     v->elem = el;
+    gProg->types.push_back(v);
+    return v;
+}
+
+Type* vecOfInt(int bits, bool uns) {
+    K k = bits == 8 ? K::Char : bits == 64 && uns ? K::ULong : K::Int;
+    auto fits = [&](Type* e) { return e->k == k && (k == K::ULong || (e->uns == uns && (k == K::Char || e->bits == bits))); };
+    for (auto* t : gProg->types) if (t->k == K::Vector && t->name.empty() && fits(t->elem)) return t;
+    auto *el = new Type, *v = new Type;
+    el->k = k; el->bits = bits; el->uns = uns;
+    v->k = K::Vector; v->elem = el;
     gProg->types.push_back(v);
     return v;
 }
@@ -264,12 +360,16 @@ std::string serialize(const Program& p) {
         for (auto* f : t->fields) w.n(tid(f));
         w.n(t->fieldNames.size());
         for (auto& f : t->fieldNames) w.s(f);
+        w.n(t->values.size());
+        for (auto v : t->values) w.n(v);
+        w.n(tid(t->cmpT));
+        for (int v : {t->bits, (int)t->uns, (int)t->hash, t->order, t->lessFn, t->eqFn, t->callFn, t->rawFn, t->newFn}) w.n(v);
     }
     auto strs = [&](const std::vector<std::string>& v) { w.n(v.size()); for (auto& s : v) w.s(s); };
     strs(p.strs); strs(p.natives); strs(p.modules); strs(p.files); strs(p.sources);
     w.n(p.funcs.size());
     for (auto* f : p.funcs) {
-        w.s(f->name); w.n(f->nparams); w.n(f->nregs); w.n(f->memo); w.n(f->hasLoop); w.n(f->retType);
+        w.s(f->name); w.s(f->refs); w.n(f->nparams); w.n(f->nregs); w.n(f->memo); w.n(f->hasLoop); w.n(f->retType);
         w.n(f->paramKinds.size());
         for (auto k : f->paramKinds) w.n((int)k);
         w.n(f->code.size());
@@ -290,12 +390,16 @@ Program* deserialize(const std::string& blob) {
         t->k = (K)r.n(); t->elem = ty(r.n()); t->key = ty(r.n()); t->name = r.s();
         for (size_t n = r.n(); n--;) t->fields.push_back(ty(r.n()));
         for (size_t n = r.n(); n--;) t->fieldNames.push_back(r.s());
+        for (size_t n = r.n(); n--;) t->values.push_back(r.n());
+        t->cmpT = ty(r.n());
+        t->bits = r.n(); t->uns = r.n(); t->hash = r.n(); t->order = r.n();
+        for (int* v : {&t->lessFn, &t->eqFn, &t->callFn, &t->rawFn, &t->newFn}) *v = r.n();
     }
     auto strs = [&](std::vector<std::string>& v) { for (size_t n = r.n(); n--;) v.push_back(r.s()); };
     strs(p->strs); strs(p->natives); strs(p->modules); strs(p->files); strs(p->sources);
     for (size_t n = r.n(); n--;) {
         auto* f = new Function;
-        f->name = r.s(); f->nparams = r.n(); f->nregs = r.n(); f->memo = r.n(); f->hasLoop = r.n(); f->retType = r.n();
+        f->name = r.s(); f->refs = r.s(); f->nparams = r.n(); f->nregs = r.n(); f->memo = r.n(); f->hasLoop = r.n(); f->retType = r.n();
         for (size_t k = r.n(); k--;) f->paramKinds.push_back((K)r.n());
         for (size_t k = r.n(); k--;) {
             Instr i;

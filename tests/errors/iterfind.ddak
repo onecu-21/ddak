@@ -1,0 +1,2 @@
+// iterfind.ddak:2:31: 에러: 반복자가 없어서
+int main(){ set<int> s; if (s.find(1) != s.end()) cout << 1; }

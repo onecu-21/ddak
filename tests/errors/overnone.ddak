@@ -1,0 +1,2 @@
+// overnone.ddak:2:88: 에러: 'f'에 (vector<int>)을(를) 받는 것이 없습니다
+int f(int a){return 1;} int f(string b){return 2;} int main(){ vector<int> v; cout << f(v); }

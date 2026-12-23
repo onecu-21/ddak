@@ -11,7 +11,7 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 - C++ 방식: `cin >> a >> b;`, `cout << x << endl;`
 - [제안] 스트림 연산자는 내장. `while (cin >> x)` 지원
 - [제안] 짧은 서식: `cout << pi:.2;`
-- [제안] 처음에는 기본 타입과 `string`만 출력 (`struct` 출력은 나중에)
+- C++ 서식: `fixed` `scientific` `setprecision` `setw` `setfill` `left` `right` `hex` `oct` `boolalpha`
 
 ## 문자열 [확정]
 
@@ -24,6 +24,32 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 
 - `vector`는 C++ 방식: 대입은 값 복사, 공유는 참조 `&`
 - [제안] 범위를 벗어나면 줄 번호와 함께 에러
+- [확정] 이름과 동작은 C++을 따름: `set` `map` `unordered_set` `unordered_map` `stack` `queue` `deque` `priority_queue` `pair`
+- `set<T, greater<T>>`, `priority_queue<T, vector<T>, greater<T>>`, 비교 함수는 `bool operator()(a, b)`가 있는 `struct`도 됨
+- `struct`는 `operator<`가 있으면 `set`/`map`의 키, `priority_queue`, `sort`에 사용. `unordered_` 쪽은 그냥 됨
+- 반복자는 없음. `find` 대신 `s.contains(x)`. 값을 바로 꺼내는 `*s.begin()`, `*s.rbegin()`, `m.begin()->first`, `s.erase(s.begin())`는 됨
+- `auto [값, err] = s.lower_bound(x)`. `map`이면 값은 `pair<키, 값>`
+- 다른 컨테이너에서 만들기: `set<int> s(v.begin(), v.end())`
+
+## 숫자 타입 [확정: C/C++과 같음]
+
+- `short` 16, `int` 32, `long` `long long` 64비트와 각각의 `unsigned`, `char`, `float`, `double`, `size_t`, `int8_t` ~ `uint64_t`
+- 섞어 쓸 때의 변환, 리터럴(`1LL`, `1u`, `1.5f`, `0b101`, 8진수 `017`)도 C++과 같음. `long`과 `long long`은 같은 타입
+- 넘치면 잘림 (`int`는 2의 보수로 돌아감). C++에서는 부호 있는 타입이 넘치면 정의되지 않은 동작
+- C++과 다른 점: `size()`는 부호 있는 `long long`. `v.size() - 1`이 빈 벡터에서도 `-1`이고, 못 찾은 위치 `-1`과 바로 비교됨
+- `using ll = long long;`, `typedef`, `(int)x`, `int(x)`, `static_cast<int>(x)`
+
+## struct와 함수 [확정: C++과 같음]
+
+- 생성자 `P(int a) : x(a) {}`, 위임, `explicit`, 멤버 초기값 `int n = 3;`. 생성자가 없으면 `P{1, 2}`
+- 연산자 오버로딩: 멤버, 바깥 함수, `friend`. `operator<<(ostream&, ...)`, `operator>>(istream&, ...)`, `[]`, `()` 포함
+- `operator<` 하나로 `>` `<=` `>=`도 됨. `==`는 안 만들어도 멤버끼리 비교
+- 함수 오버로딩과 기본 인자 `int f(int a, int b = 5)`. 고르는 규칙은 C++과 같고, 애매하면 에러
+- 문자열 리터럴은 `string`이라서 `f(bool)`과 `f(string)` 중 `f("a")`는 `string` (C++은 `bool`)
+- `T&` 반환: `int& at(int i)`. 지역 변수의 참조를 반환하면 에러
+- `switch`: C++처럼 `break`가 없으면 다음 `case`로 이어짐. `string`도 됨. 한 `case`에서 선언한 변수는 다음 `case`에서 안 보임
+- `enum`, `enum class`. `enum class`는 `cout`으로 이름이 출력됨
+- 없음: 소멸자, `static` 멤버, 상속, `virtual`, `template`, `namespace`
 
 ## 알고리즘 [확정: 내장, 범위는 인덱스]
 
@@ -134,7 +160,7 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 
 ## 아직 안 정한 것
 
-생성자, 상속
+상속, `template`
 
 ## 구현 상태
 
@@ -143,7 +169,7 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 구현하지 않은 것
 
 - `thread` 모듈: 실행기가 OS 스레드 1개라서 병렬 실행은 안 됨. goroutine으로 동시 실행은 됨
-- 생성자, 상속: 설계가 정해지지 않음
+- 상속, `template`: 설계가 정해지지 않음
 - `http` 서버의 HTTPS와 chunked 업로드
 
 제안과 다르게 만든 것
@@ -154,7 +180,6 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 
 구현하면서 정한 것
 
-- `int`는 64비트. `long long`도 같은 타입
 - `bool` 출력은 C++처럼 `1`/`0`. `vector`, `map`, `struct`도 `cout`으로 출력됨
 - 함수 타입은 `func<반환, 인자...>`. 예: `func<int, int, int>`
 - `[=]`로 캡처한 변수는 바꿀 수 없음. `[&]`로 캡처한 변수는 함수가 끝나도 살아 있음

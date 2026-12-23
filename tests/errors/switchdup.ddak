@@ -1,0 +1,2 @@
+// switchdup.ddak:2:53: 에러: 같은 case가 두 번
+int main(){ int x=1; switch(x){ case 1: break; case 1: break; } }

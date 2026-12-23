@@ -1,0 +1,40 @@
+struct Node { int id; int dist; bool operator<(const Node& o) const { return dist > o.dist; } };
+struct ByLen { bool operator()(const string& a, const string& b) const { return a.size() != b.size() ? a.size() < b.size() : a < b; } };
+struct P { int x, y; bool operator<(const P& o) const { return x != o.x ? x < o.x : y < o.y; } bool operator==(const P& o) const { return x == o.x && y == o.y; } };
+int main() {
+    set<int> s = {5, 1, 3, 1}; s.insert(4); s.erase(1);
+    for (int x : s) cout << x << " "; cout << s.size() << s.count(3) << s.count(9) << s.empty() << endl;
+    cout << s.insert(3).second << s.insert(8).second << " " << *s.begin() << *s.rbegin() << endl;
+    s.erase(s.begin()); cout << *s.begin() << endl;
+    set<int, greater<int>> gs; for (int i = 0; i < 5; i++) gs.insert(i * 7 % 5); for (int x : gs) cout << x; cout << endl;
+    set<string, ByLen> bl = {"ccc", "a", "bb", "aa", "dddd"}; for (const auto& x : bl) cout << x << ","; cout << endl;
+    set<pair<int, int>> sp; sp.insert({2, 1}); sp.insert({1, 9}); sp.insert({1, 2}); sp.insert({1, 2});
+    for (auto [a, b] : sp) cout << a << b << " "; for (auto& [a, b] : sp) cout << a + b << " "; cout << endl;
+    set<P> ps; ps.insert({1, 2}); ps.insert({0, 5}); ps.insert({1, 2}); ps.insert(P{1, 0}); for (auto& p : ps) cout << p.x << p.y << " "; cout << ps.size() << endl;
+    unordered_map<string, int> um; um["b"]++; um["a"] += 5; um["b"]++; cout << um["b"] << um["a"] << um.size() << um.count("zz") << um.contains("a") << um.at("a") << endl;
+    um.erase("a"); int total = 0; for (auto& [k, v] : um) { v *= 10; total += v; } cout << total << um["b"] << endl;
+    unordered_set<int> us; us.reserve(100); for (int i = 0; i < 1000; i++) us.insert(i % 37); cout << us.size() << us.count(36) << us.count(37) << endl;
+    map<string, vector<int>> m; m["x"].push_back(1); m["x"].push_back(2); m["y"].push_back(3); for (auto& [k, v] : m) cout << k << v.size(); cout << m.begin()->first << m.rbegin()->second[0] << endl;
+    map<int, int, greater<int>> mg; mg[1] = 1; mg[3] = 3; mg[2] = 2; for (auto [k, v] : mg) cout << k; cout << endl;
+    stack<int> st; for (int i = 0; i < 5; i++) st.push(i); st.pop(); st.top() += 10; cout << st.top() << st.size() << endl;
+    queue<string> q; q.push("a"); q.push("b"); q.push("c"); q.pop(); cout << q.front() << q.back() << q.size() << q.empty() << endl;
+    deque<int> d; for (int i = 0; i < 10; i++) { d.push_back(i); d.push_front(-i); } d.pop_front(); d.pop_back(); d[0] = 100; d.front()++; d.back() = 7;
+    for (int x : d) cout << x << " "; cout << d.size() << endl;
+    long long acc = 0; queue<int> big; for (int i = 0; i < 100000; i++) { big.push(i); if (i % 3) { acc += big.front(); big.pop(); } } cout << acc << " " << big.size() << endl;
+    deque<int> dd; for (int i = 0; i < 50000; i++) { if (i % 2) dd.push_front(i); else dd.push_back(i); if (i % 5 == 0) dd.pop_back(); } acc = 0; for (size_t i = 0; i < dd.size(); i++) acc += (long long)dd[i] * (i % 7); cout << acc << endl;
+    priority_queue<int> pq; for (int x : {3, 1, 4, 1, 5, 9, 2, 6}) pq.push(x); while (!pq.empty()) { cout << pq.top(); pq.pop(); } cout << endl;
+    priority_queue<int, vector<int>, greater<int>> mn; for (int x : {3, 1, 4, 1, 5}) mn.push(x); while (!mn.empty()) { cout << mn.top(); mn.pop(); } cout << endl;
+    priority_queue<Node> pn; pn.push({1, 30}); pn.push({2, 10}); pn.push(Node{3, 20}); while (!pn.empty()) { auto n = pn.top(); pn.pop(); cout << n.id; } cout << endl;
+    priority_queue<pair<int, string>> pp; pp.push({1, "a"}); pp.push({2, "b"}); pp.push({2, "c"}); pp.emplace(0, "z"); cout << pp.top().second << pp.size() << endl;
+    vector<int> v = {4, 4, 2, 9, 2}; set<int> uniq(v.begin(), v.end()); vector<int> back(uniq.begin(), uniq.end()); vector<int> rev(back.rbegin(), back.rend());
+    for (int x : back) cout << x; for (int x : rev) cout << x; cout << endl;
+    vector<pair<string, int>> items(um.begin(), um.end()); cout << items[0].first << items[0].second << endl;
+    vector<P> vp = {{3, 1}, {1, 2}, {1, 1}}; sort(vp.begin(), vp.end()); for (auto& p : vp) cout << p.x << p.y << " "; cout << (vp[0] == P{1, 1}) << (vp[0] != vp[1]) << endl;
+    vector<int> w = {3, 1, 2}; sort(w.begin(), w.end(), greater<int>()); for (int x : w) cout << x; w.emplace_back(8); w.back()++; w.at(0) = 6; w.assign(2, w[0]); cout << w[0] << w.size() << endl;
+    set<int> s2 = s; s2.insert(77); cout << s.size() << s2.size() << (s == s2) << (s2 == s2) << endl;
+    pair<int, int> pa = make_pair(1, 2), pb = {1, 3}; cout << (pa < pb) << (pa == pb) << (pb <= pa) << endl;
+    vector<vector<pair<int, int>>> adj(4); adj[0].push_back({1, 4}); adj[0].push_back({2, 1}); adj[2].push_back({1, 2}); adj[1].push_back({3, 5});
+    vector<int> dist(4, 1e9); priority_queue<pair<int, int>, vector<pair<int, int>>, greater<pair<int, int>>> dq; dist[0] = 0; dq.push({0, 0});
+    while (!dq.empty()) { auto [c, u] = dq.top(); dq.pop(); if (c > dist[u]) continue; for (auto [n, w] : adj[u]) if (dist[n] > c + w) { dist[n] = c + w; dq.push({dist[n], n}); } }
+    for (int x : dist) cout << x << " "; cout << endl;
+}

@@ -1,6 +1,7 @@
 // Bytecode interpreter plus the helper table shared with LLVM-generated code.
 #include "runtime.h"
 #include <utility>
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -83,12 +84,18 @@ bool stdinLine(std::string& s) {
 static bool readValue(Type* t, Slot* dst) {
     std::string s;
     switch (t->k) {
-        case K::Int:
+        case K::Int: case K::ULong: {
             if (!readNumber(s, false)) { if (!s.empty() || inPeek() >= 0) dst->i = 0; return false; }  // C++ stores 0 on bad input
             errno = 0;
-            dst->i = strtoll(s.c_str(), nullptr, 10);
-            return errno != ERANGE;
-        case K::Double: if (!readNumber(s, true)) { if (!s.empty() || inPeek() >= 0) dst->d = 0; return false; } dst->d = strtod(s.c_str(), nullptr); return true;
+            if (t->k == K::ULong) { dst->i = (int64_t)strtoull(s.c_str(), nullptr, 10); return errno != ERANGE; }
+            int64_t v = strtoll(s.c_str(), nullptr, 10);
+            if (t->bits == 64) { dst->i = v; return errno != ERANGE; }
+            int64_t hi = t->uns ? (1LL << t->bits) - 1 : (1LL << (t->bits - 1)) - 1, lo = t->uns ? -hi : -hi - 1;
+            if (v < lo || v > hi) { dst->i = t->uns || v > 0 ? hi : lo; return false; }  // C++ stores the nearest value
+            dst->i = wrapInt(v, t->wrap());
+            return true;
+        }
+        case K::Double: if (!readNumber(s, true)) { if (!s.empty() || inPeek() >= 0) dst->d = 0; return false; } dst->d = strtod(s.c_str(), nullptr); if (t->bits == 32) dst->d = (float)dst->d; return true;
         case K::Bool: if (!readNumber(s, false)) return false; dst->i = strtoll(s.c_str(), nullptr, 10) != 0; return true;
         case K::Char: {
             int c;
@@ -266,11 +273,19 @@ H(MODI) {
     if (!R[c].i) rtError(C, "0으로 나눈 나머지를 구할 수 없습니다");
     R[a].i = R[c].i == -1 ? 0 : R[b].i % R[c].i;
 }
+H(DIVU) {
+    if (!R[c].i) rtError(C, "0으로 나눌 수 없습니다");
+    R[a].i = (int64_t)((uint64_t)R[b].i / (uint64_t)R[c].i);
+}
+H(MODU) {
+    if (!R[c].i) rtError(C, "0으로 나눈 나머지를 구할 수 없습니다");
+    R[a].i = (int64_t)((uint64_t)R[b].i % (uint64_t)R[c].i);
+}
 H(CONSTS) { R[a].p = mkStr(C->prog->strs[imm]); }
 H(COPY) { R[a] = deepCopy(TY(imm), R[b]); }
 H(DEFAULT) { R[a] = defaultVal(TY(imm)); }
 H(EQ) { R[a].i = deepEq(TY(imm), R[b], R[c]); }
-H(SLT) { R[a].i = SlotLess{K::String}(R[b], R[c]); }
+H(SLT) { static Type str{K::String}; R[a].i = slotLess(&str, R[b], R[c]); }
 H(CONCAT) {
     auto *x = (Str*)R[b].p, *y = (Str*)R[c].p;
     auto* o = (Str*)GC_MALLOC(sizeof(Str));
@@ -289,8 +304,14 @@ H(TOSTR) { R[a].p = mkStr(display(TY(imm), R[b])); }
 H(GLOBAL) { R[a].p = &C->globals[imm]; }
 H(NEWSTRUCT) {
     Type* t = TY(imm);
-    auto* o = mkStruct(t);
-    for (size_t i = 0; i < t->fields.size(); i++) o->f[i] = (int64_t)i < c ? R[b + i] : defaultVal(t->fields[i]);
+    StructObj* o;
+    if (b >= 0 && t->rawFn >= 0) {  // b < 0 comes from rawFn itself
+        o = (StructObj*)userCall(t->rawFn, {}).p;
+        for (int64_t i = 0; i < c; i++) o->f[i] = R[b + i];
+    } else {
+        o = mkStruct(t);
+        for (size_t i = 0; i < t->fields.size(); i++) o->f[i] = (int64_t)i < c ? R[b + i] : defaultVal(t->fields[i]);
+    }
     R[a].p = o;
 }
 H(NULLCHK) { if (!R[a].p) rtError(C, "nullptr에 접근했습니다"); }
@@ -337,10 +358,12 @@ H(SSETC) {
     s->data[i] = (char)R[c].i;
 }
 H(MAPADDR) {
-    auto* m = (MapObj*)R[b].p;
-    auto it = m->m.find(R[c]);
-    if (it == m->m.end()) it = m->m.emplace(deepCopy(m->t->key, R[c]), defaultVal(m->t->elem)).first;
-    R[a].p = &it->second;
+    Type* t = *(Type**)R[b].p;
+    onMap(R[b].p, [&](auto& m) {
+        auto it = m.find(R[c]);
+        if (it == m.end()) it = m.emplace(deepCopy(t->key, R[c]), defaultVal(t->elem)).first;
+        R[a].p = &it->second;
+    });
 }
 H(CALLNAT) { C->prog->nativePtrs[imm](C, R + a); }
 H(TRYNAT) {
@@ -383,28 +406,69 @@ static size_t dispWidth(const std::string& s) {  // Hangul and CJK take two colu
     }
     return w;
 }
+// cout << fixed << setprecision(2) << setw(8) ...; one state per stream
+struct OutState { NumFmt num; int width = 0; char fill = ' '; bool left = false, boolalpha = false; int base = 10; };
+static OutState outState[3];
+enum Manip { MGeneral, MFixed, MSci, MPrec, MWidth, MFill, MLeft, MRight, MDec, MHex, MOct, MBoolAlpha, MNoBoolAlpha, MFlush };
+NATIVE("ostream.manip") {  // (stream, which, value)
+    auto& o = outState[a[0].i];
+    int64_t v = a[2].i;
+    switch ((Manip)a[1].i) {
+        case MGeneral: o.num.conv = 'g'; break;
+        case MFixed: o.num.conv = 'f'; break;
+        case MSci: o.num.conv = 'e'; break;
+        case MPrec: o.num.prec = (int)std::clamp<int64_t>(v, 0, 100); break;
+        case MWidth: o.width = (int)std::clamp<int64_t>(v, 0, 1 << 20); break;
+        case MFill: o.fill = (char)v; break;
+        case MLeft: o.left = true; break;
+        case MRight: o.left = false; break;
+        case MDec: o.base = 10; break;
+        case MHex: o.base = 16; break;
+        case MOct: o.base = 8; break;
+        case MBoolAlpha: o.boolalpha = true; break;
+        case MNoBoolAlpha: o.boolalpha = false; break;
+        case MFlush: if (a[0].i == 1) rtFlush(); break;
+    }
+}
+static inline int64_t streamOf(Slot* R, int64_t b) { return b < 0 ? R[-b - 1].i : b; }
 H(PRINT) {
     Type* t = TY(imm);
-    if (c < 0) { out(b, display(t, R[a])); return; }
-    const std::string& f = C->prog->strs[c];
-    size_t dot = f.find('.');
-    std::string w = f.substr(0, dot);
-    bool zero = w.size() > 1 && w[0] == '0';
-    size_t width = w.empty() ? 0 : std::stoul(w);
+    b = streamOf(R, b);
+    auto& o = outState[b];
     std::string s;
-    if (dot != std::string::npos && t->k == K::Double) {
-        char buf[400];
-        snprintf(buf, sizeof buf, "%.*f", std::min(60, atoi(f.c_str() + dot + 1)), R[a].d);
+    if (c >= 0) {  // cout << x:8.2
+        const std::string& f = C->prog->strs[c];
+        size_t dot = f.find('.');
+        std::string w = f.substr(0, dot);
+        bool zero = w.size() > 1 && w[0] == '0';
+        size_t width = w.empty() ? 0 : std::stoul(w);
+        if (dot != std::string::npos && t->k == K::Double) gNumFmt = {'f', std::min(60, atoi(f.c_str() + dot + 1))};
+        s = display(t, R[a]);
+        gNumFmt = {};
+        size_t dw = dispWidth(s);
+        if (dw < width) {
+            bool neg = zero && !s.empty() && s[0] == '-';
+            s = (neg ? "-" : "") + std::string(width - dw, zero ? '0' : ' ') + (neg ? s.substr(1) : s);
+        }
+    } else if (t->k == K::Bool && o.boolalpha) s = R[a].i ? "true" : "false";
+    else if ((t->k == K::Int || t->k == K::ULong) && o.base != 10) {
+        char buf[32];
+        uint64_t v = (uint64_t)R[a].i;
+        if (t->bits && t->bits < 64) v &= (1ull << t->bits) - 1;
+        snprintf(buf, sizeof buf, o.base == 16 ? "%lx" : "%lo", (unsigned long)v);
         s = buf;
-    } else s = display(t, R[a]);
-    size_t dw = dispWidth(s);
-    if (dw < width) {
-        bool neg = zero && !s.empty() && s[0] == '-';
-        s = (neg ? "-" : "") + std::string(width - dw, zero ? '0' : ' ') + (neg ? s.substr(1) : s);
+    } else {
+        gNumFmt = o.num;
+        s = display(t, R[a]);
+        gNumFmt = {};
+    }
+    if (o.width) {
+        size_t dw = dispWidth(s), w = std::exchange(o.width, 0);
+        if (dw < w) s = o.left ? s + std::string(w - dw, o.fill) : std::string(w - dw, o.fill) + s;
     }
     out(b, s);
 }
-H(ENDL) { out(b, "\n"); if (outTty) rtFlush(); }
+H(ENDL) { b = streamOf(R, b); out(b, "\n"); if (outTty) rtFlush(); }
 H(READ) {
     if (cinOk && !readValue(TY(imm), (Slot*)R[a].p)) cinOk = false;
     if (b >= 0) R[b].i = cinOk;
@@ -438,9 +502,8 @@ H(EXAMPLE) {
     rtError(C, "example 실패: " + C->prog->strs[imm] + "\n    기대: " + display(TY(c), R[b], true) + "\n    실제: " + display(TY(c), R[a], true));
 }
 H(ITERMAP) {
-    auto* m = (MapObj*)R[b].p;
     Vec* v = mkVec(TY(imm), 0);
-    for (auto& kv : m->m) vecPush(v, kv.first);
+    onMap(R[b].p, [&](auto& m) { for (auto& kv : m) vecPush(v, kv.first); });
     R[a].p = v;
 }
 H(JSON2T) { R[a] = fromJson(C, TY(imm), (JsonVal*)R[b].p); }
@@ -460,6 +523,11 @@ static inline int64_t f2i(double d) {
     if (d >= 9223372036854775807.0) return INT64_MAX;
     if (d <= -9223372036854775808.0) return INT64_MIN;
     return (int64_t)d;
+}
+static inline int64_t d2i(double d, int64_t mode) {  // 0: 64-bit, 1: int, 2: unsigned 64-bit
+    if (mode == 1) return d != d ? 0 : d >= 2147483647.0 ? INT32_MAX : d <= -2147483648.0 ? INT32_MIN : (int64_t)d;
+    if (mode == 2 && d >= 9223372036854775808.0) return d >= 18446744073709551616.0 ? -1 : (int64_t)(uint64_t)d;
+    return f2i(d);
 }
 
 void vmRun(Ctx* C, Function* f, Slot* R) {
@@ -496,8 +564,17 @@ void vmRun(Ctx* C, Function* f, Slot* R) {
             case OP_SHRI: R[in->a].i = R[in->b].i >> (U(c) & 63); break;
             case OP_INVI: R[in->a].i = ~R[in->b].i; break;
             case OP_I2F: R[in->a].d = (double)R[in->b].i; break;
-            case OP_F2I: R[in->a].i = f2i(R[in->b].d); break;
-            case OP_TRUNC8: R[in->a].i = (int8_t)R[in->b].i; break;
+            case OP_F2I: R[in->a].i = d2i(R[in->b].d, in->imm); break;
+            case OP_ADDW: R[in->a].i = (int32_t)(U(b) + U(c)); break;
+            case OP_SUBW: R[in->a].i = (int32_t)(U(b) - U(c)); break;
+            case OP_MULW: R[in->a].i = (int32_t)(U(b) * U(c)); break;
+            case OP_INCW: R[in->a].i = (int32_t)(U(a) + (uint64_t)in->imm); break;
+            case OP_WRAP: R[in->a].i = wrapInt(R[in->b].i, in->imm); break;
+            case OP_LTU: R[in->a].i = U(b) < U(c); break;
+            case OP_LEU: R[in->a].i = U(b) <= U(c); break;
+            case OP_SHRU: R[in->a].i = (int64_t)(U(b) >> (U(c) & 63)); break;
+            case OP_U2F: R[in->a].d = (double)U(b); break;
+            case OP_F32: R[in->a].d = (float)R[in->b].d; break;
             case OP_JMP: in = code + in->imm; continue;
             case OP_JZ: if (!R[in->a].i) { in = code + in->imm; continue; } break;
             case OP_JNZ: if (R[in->a].i) { in = code + in->imm; continue; } break;

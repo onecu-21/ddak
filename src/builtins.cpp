@@ -107,6 +107,18 @@ NATIVE("stoi") {
     if (e == s.c_str() || errno) rtError(c, "stoi: \"" + s + "\"는 정수로 바꿀 수 없습니다");
     a[0].i = v;
 }
+NATIVE("stoi32") {
+    std::string s = toStd(a[0]);
+    findNative("stoi")(c, a);
+    if (a[0].i != (int32_t)a[0].i) rtError(c, "stoi: \"" + s + "\"는 int 범위를 벗어났습니다. stoll을 쓰세요");
+}
+NATIVE("stoull") {
+    std::string s = toStd(a[0]);
+    char* e;
+    errno = 0;
+    a[0].i = (int64_t)strtoull(s.c_str(), &e, 10);
+    if (e == s.c_str() || errno) rtError(c, "stoull: \"" + s + "\"는 정수로 바꿀 수 없습니다");
+}
 NATIVE("stod") {
     std::string s = toStd(a[0]);
     char* e;
@@ -117,10 +129,10 @@ NATIVE("stod") {
 
 // ---------- vector ----------
 NATIVE("vector.push_back") { vecPush(V(0), a[1]); }
-NATIVE("vector.pop_back") { if (!V(0)->len) rtError(c, "빈 vector에서 pop_back을 했습니다"); V(0)->len--; }
+NATIVE("vector.pop_back") { if (!V(0)->len) rtError(c, "빈 " + (V(0)->t->name.empty() ? "vector" : V(0)->t->name) + "에서 pop을 했습니다"); V(0)->len--; }
 NATIVE("vector.clear") { V(0)->len = 0; }
-NATIVE("vector.back") { if (!V(0)->len) rtError(c, "빈 vector에서 back을 했습니다"); a[0] = V(0)->data[V(0)->len - 1]; }
-NATIVE("vector.front") { if (!V(0)->len) rtError(c, "빈 vector에서 front를 했습니다"); a[0] = V(0)->data[0]; }
+NATIVE("vector.back") { if (!V(0)->len) rtError(c, "빈 " + (V(0)->t->name.empty() ? "vector" : V(0)->t->name) + "의 마지막 값을 읽었습니다"); a[0] = V(0)->data[V(0)->len - 1]; }
+NATIVE("vector.front") { if (!V(0)->len) rtError(c, "빈 " + (V(0)->t->name.empty() ? "vector" : V(0)->t->name) + "의 첫 값을 읽었습니다"); a[0] = V(0)->data[0]; }
 static void range(Ctx* c, int64_t i, int64_t n) {
     if (i < 0 || i >= n) rtError(c, "인덱스 " + std::to_string(i) + "가 범위를 벗어났습니다 (크기 " + std::to_string(n) + ")");
 }
@@ -144,7 +156,7 @@ NATIVE("vector.resize") {
     Vec* v = V(0);
     int64_t n = a[1].i;
     if (n < 0 || n > (1LL << 40)) rtError(c, "vector 크기가 잘못되었습니다: " + std::to_string(n));
-    if (n > v->cap) { Vec* w = mkVec(v->t, n); if (v->len) memcpy(w->data, v->data, v->len * sizeof(Slot)); v->data = w->data; v->cap = n; }
+    if (n > v->cap) { Vec* w = mkVec(v->t, n); if (v->len) memcpy(w->data, v->data, v->len * sizeof(Slot)); v->data = w->data; v->cap = n; v->front = 0; }
     bool obj = v->t->elem->isObj();
     for (int64_t i = v->len; i < n; i++) v->data[i] = obj ? deepCopy(v->t->elem, a[2]) : a[2];
     v->len = n;
@@ -152,19 +164,6 @@ NATIVE("vector.resize") {
 static int64_t vfind(Vec* v, Slot x) { for (int64_t i = 0; i < v->len; i++) if (deepEq(v->t->elem, v->data[i], x)) return i; return -1; }
 NATIVE("vector.contains") { a[0].i = vfind(V(0), a[1]) >= 0; }
 NATIVE("vector.find") { a[0].i = vfind(V(0), a[1]); }
-static int cmp(Type* t, Slot x, Slot y) {
-    if (t->k == K::Vector) {
-        auto *p = (Vec*)x.p, *q = (Vec*)y.p;
-        for (int64_t i = 0; i < std::min(p->len, q->len); i++) if (int r = cmp(t->elem, p->data[i], q->data[i])) return r;
-        return p->len < q->len ? -1 : p->len > q->len;
-    }
-    if (t->k == K::Struct) {
-        for (size_t i = 0; i < t->fields.size(); i++) if (int r = cmp(t->fields[i], ((StructObj*)x.p)->f[i], ((StructObj*)y.p)->f[i])) return r;
-        return 0;
-    }
-    SlotLess l{t->k};
-    return l(x, y) ? -1 : l(y, x);
-}
 // ---------- algorithms ----------
 // Arguments: a[0] vector, a[1] l, a[2] r (half-open), a[3..] the rest.
 static Vec* span(Ctx* c, Slot* a) {
@@ -173,11 +172,7 @@ static Vec* span(Ctx* c, Slot* a) {
         rtError(c, "범위 [" + std::to_string(a[1].i) + ", " + std::to_string(a[2].i) + ")가 잘못되었습니다 (크기 " + std::to_string(v->len) + ")");
     return v;
 }
-static bool less(Type* e, Slot x, Slot y) {
-    if (e->k == K::Double) return x.d < y.d || (y.d != y.d && x.d == x.d);  // NaN goes last, so the order stays consistent
-    if (!e->isObj()) return x.i < y.i;
-    return cmp(e, x, y) < 0;
-}
+#define less slotLess
 struct Callback {
     Ctx* c;
     Closure* k;
@@ -208,34 +203,37 @@ NATIVE("algo.unchars") {
     s->len = 0;
     for (int64_t i = 0; i < v->len; i++) { char ch = (char)v->data[i].i; strAppend(s, &ch, 1); }
 }
+// Works on a private copy: the comparison may run arbitrary code, and `keep` keeps every element alive.
+template <class F> static void sortBy(Vec* v, int64_t l, int64_t r, F lt) {
+    int64_t n = r - l, len = v->len;
+    if (!n) return;
+    Vec* keep = mkVec(v->t, n);
+    memcpy(keep->data, v->data + l, n * sizeof(Slot));
+    std::vector<Slot, gc_allocator<Slot>> w(keep->data, keep->data + n);
+    std::stable_sort(w.begin(), w.end(), lt);
+    if (v->len == len) memcpy(v->data + l, w.data(), n * sizeof(Slot));
+    GC_reachable_here(keep);
+}
 NATIVE("algo.sort") {
     Vec* v = span(c, a);
     Type* e = v->t->elem;
     Slot *b = v->data + a[1].i, *n = v->data + a[2].i;
-    // The sort's scratch buffer is invisible to the GC, but nothing allocates from the GC heap meanwhile.
-    if (e->isObj()) std::stable_sort(b, n, [&](Slot x, Slot y) { return cmp(e, x, y) < 0; });
-    else if (e->k == K::Double) std::sort(b, n, [&](Slot x, Slot y) { return less(e, x, y); });
+    if (e->isObj()) sortBy(v, a[1].i, a[2].i, [&](Slot x, Slot y) { return less(e, x, y); });
+    else if (e->k == K::Double || e->k == K::ULong) std::sort(b, n, [&](Slot x, Slot y) { return less(e, x, y); });
     else std::sort(b, n, [](Slot x, Slot y) { return x.i < y.i; });
 }
 NATIVE("algo.sort2") {
     Vec* v = span(c, a);
     Callback f(c, a[3], a + 4, v->t->elem);
-    int64_t l = a[1].i, n = a[2].i - l, len = v->len;
-    if (!n) return;
-    // Work on a private copy: the comparator may run arbitrary code, and `keep` keeps every element alive.
-    Vec* keep = mkVec(v->t, n);
-    memcpy(keep->data, v->data + l, n * sizeof(Slot));
-    std::vector<Slot, gc_allocator<Slot>> w(keep->data, keep->data + n);
-    std::stable_sort(w.begin(), w.end(), [&](Slot x, Slot y) { return f(x, y).i != 0; });
-    if (v->len == len) memcpy(v->data + l, w.data(), n * sizeof(Slot));
-    GC_reachable_here(keep);
+    sortBy(v, a[1].i, a[2].i, [&](Slot x, Slot y) { return f(x, y).i != 0; });
 }
 NATIVE("algo.nth_element") {  // (v, l, k, r)
     std::swap(a[2], a[3]);
     Vec* v = span(c, a);
     if (a[3].i < a[1].i || a[3].i > a[2].i) range(c, a[3].i, a[2].i);
     Type* e = v->t->elem;
-    std::nth_element(v->data + a[1].i, v->data + a[3].i, v->data + a[2].i, [&](Slot x, Slot y) { return less(e, x, y); });
+    if (e->isObj()) sortBy(v, a[1].i, a[2].i, [&](Slot x, Slot y) { return less(e, x, y); });
+    else std::nth_element(v->data + a[1].i, v->data + a[3].i, v->data + a[2].i, [&](Slot x, Slot y) { return less(e, x, y); });
 }
 NATIVE("algo.rotate") {  // (v, l, m, r)
     std::swap(a[2], a[3]);
@@ -328,29 +326,30 @@ NATIVE("algo.remove") { Vec* v = span(c, a); dropIf(a, v, [&](int64_t i, int64_t
 NATIVE("algo.remove_if") { Vec* v = span(c, a); Callback f(c, a[3], a + 4, v->t->elem); dropIf(a, v, [&](int64_t i, int64_t) { return f(v->data[i]).i != 0; }); }
 NATIVE("algo.iota") {
     Vec* v = span(c, a);
-    K k = v->t->elem->k;
+    Type* e = v->t->elem;
     int64_t n = 0;
-    EACH(i) { if (k == K::Double) v->data[i].d = a[3].d + (double)n; else v->data[i].i = k == K::Char ? (int8_t)(a[3].i + n) : a[3].i + n; n++; }
+    EACH(i) { if (e->k == K::Double) v->data[i].d = a[3].d + (double)n; else v->data[i].i = wrapInt((int64_t)((uint64_t)a[3].i + (uint64_t)n), e->wrap()); n++; }
 }
 NATIVE("algo.partial_sum") {
     Vec* v = span(c, a);
-    K k = v->t->elem->k;
+    Type* e = v->t->elem;
     for (int64_t i = a[1].i + 1; i < a[2].i; i++) {
-        if (k == K::Double) v->data[i].d += v->data[i - 1].d;
-        else v->data[i].i = (int64_t)((uint64_t)v->data[i].i + (uint64_t)v->data[i - 1].i);
+        if (e->k == K::Double) { double d = v->data[i].d + v->data[i - 1].d; v->data[i].d = e->bits == 32 ? (float)d : d; }
+        else v->data[i].i = wrapInt((int64_t)((uint64_t)v->data[i].i + (uint64_t)v->data[i - 1].i), e->wrap());
     }
 }
-NATIVE("algo.accumulate") {  // a[3] = initial value, a[4] = its kind
+NATIVE("algo.accumulate") {  // a[3] = initial value, a[4] = its type
     Vec* v = span(c, a);
     Type* e = v->t->elem;
+    Type* t = c->prog->types[a[4].i];
     Slot s = a[3];
-    if ((K)a[4].i == K::String) {
+    if (t->k == K::String) {
         Str* o = mkStr(((Str*)s.p)->data, ((Str*)s.p)->len);
         EACH(i) if (e->k == K::Char) { char ch = (char)v->data[i].i; strAppend(o, &ch, 1); } else { auto* x = (Str*)v->data[i].p; strAppend(o, x->data, x->len); }
         s.p = o;
-    } else if ((K)a[4].i == K::Double) EACH(i) s.d += e->k == K::Double ? v->data[i].d : (double)v->data[i].i;
-    else if (e->k == K::Double) EACH(i) s.i = (int64_t)((double)s.i + v->data[i].d);  // like C++, the initial value decides the type
-    else EACH(i) s.i = (int64_t)((uint64_t)s.i + (uint64_t)v->data[i].i);
+    } else if (t->k == K::Double) EACH(i) { s.d += e->k == K::Double ? v->data[i].d : e->k == K::ULong ? (double)(uint64_t)v->data[i].i : (double)v->data[i].i; if (t->bits == 32) s.d = (float)s.d; }
+    else if (e->k == K::Double) EACH(i) s.i = wrapInt((int64_t)((double)s.i + v->data[i].d), t->wrap());  // like C++, the initial value decides the type
+    else { EACH(i) s.i = (int64_t)((uint64_t)s.i + (uint64_t)v->data[i].i); s.i = wrapInt(s.i, t->wrap()); }
     a[0] = s;
 }
 NATIVE("algo.accumulate2") {
@@ -364,10 +363,97 @@ NATIVE("lcm") { a[0].i = a[0].i && a[1].i ? std::abs(a[0].i / std::gcd(a[0].i, a
 
 // ---------- map / struct ----------
 NATIVE("error.what") { if (!a[0].p) a[0].p = mkStr("", 0); }
-NATIVE("map.size") { a[0].i = (int64_t)M(0)->m.size(); }
-NATIVE("map.contains") { a[0].i = M(0)->m.count(a[1]); }
-NATIVE("map.erase") { M(0)->m.erase(a[1]); }
-NATIVE("map.clear") { M(0)->m.clear(); }
+NATIVE("map.size") { a[0].i = onMap(a[0].p, [](auto& m) { return (int64_t)m.size(); }); }
+NATIVE("map.contains") { a[0].i = onMap(a[0].p, [&](auto& m) { return (int64_t)m.count(a[1]); }); }
+NATIVE("map.erase") { a[0].i = onMap(a[0].p, [&](auto& m) { return (int64_t)m.erase(a[1]); }); }
+NATIVE("map.clear") { onMap(a[0].p, [](auto& m) { m.clear(); }); }
+NATIVE("map.at") {
+    onMap(a[0].p, [&](auto& m) {
+        auto it = m.find(a[1]);
+        if (it == m.end()) rtError(c, "map에 " + display((*(Type**)a[0].p)->key, a[1], true) + " 키가 없습니다");
+        a[0] = it->second;
+    });
+}
+NATIVE("set.insert") { a[0].i = onMap(a[0].p, [&](auto& m) { return (int64_t)m.emplace(a[1], SI(0)).second; }); }
+// What an iterator would point at: the key of a set, a pair for a map. a[1] is the type of that pair.
+static Slot entry(Type* t, const std::pair<const Slot, Slot>& kv, Type* pair) {
+    if (t->k == K::Set) return deepCopy(t->key, kv.first);
+    auto* p = mkStruct(pair);
+    p->f[0] = deepCopy(t->key, kv.first);
+    p->f[1] = deepCopy(t->elem, kv.second);
+    return SP(p);
+}
+static void edge(Ctx* c, Slot* a, bool last) {
+    Type* t = *(Type**)a[0].p;
+    onMap(a[0].p, [&](auto& m) {
+        if (m.empty()) rtError(c, "빈 " + t->str() + "에는 원소가 없습니다");
+        auto it = m.begin();
+        if constexpr (requires { --it; }) if (last) it = std::prev(m.end());
+        a[0] = entry(t, *it, c->prog->types[a[1].i]);
+    });
+}
+NATIVE("map.first") { edge(c, a, false); }
+NATIVE("map.last") { edge(c, a, true); }
+NATIVE("map.erase_first") { onMap(a[0].p, [&](auto& m) { if (m.empty()) rtError(c, "비어 있어서 지울 원소가 없습니다"); m.erase(m.begin()); }); }
+static void bound(Ctx* c, Slot* a, bool upper) {
+    auto& m = M(0)->m;
+    auto it = upper ? m.upper_bound(a[1]) : m.lower_bound(a[1]);
+    Type* t = M(0)->t;
+    if (it == m.end()) rtError(c, display(t->key, a[1], true) + (upper ? " 다음에 오는" : " 이후의") + " 원소가 없습니다");
+    a[0] = entry(t, *it, c->prog->types[a[2].i]);
+}
+NATIVE("map.lower_bound") { bound(c, a, false); }
+NATIVE("map.upper_bound") { bound(c, a, true); }
+
+// ---------- deque, queue, priority_queue ----------
+NATIVE("vector.push_front") {
+    Vec* v = V(0);
+    if (!v->front) {
+        int64_t room = std::max<int64_t>(4, v->len);
+        Vec* n = mkVec(v->t, v->len + room);
+        if (v->len) memcpy(n->data + room, v->data, v->len * sizeof(Slot));
+        v->data = n->data + room;
+        v->cap = v->len;
+        v->front = room;
+    }
+    v->data--; v->front--; v->len++; v->cap++;
+    v->data[0] = a[1];
+}
+NATIVE("vector.pop_front") {
+    Vec* v = V(0);
+    if (!v->len) rtError(c, "빈 " + v->t->name + "에서 pop을 했습니다");
+    v->data[0].p = nullptr;
+    v->data++; v->front++; v->len--; v->cap--;
+    if (!v->len) { v->data -= v->front; v->cap += v->front; v->front = 0; }
+}
+NATIVE("vector.assign") { V(0)->len = 0; findNative("vector.resize")(c, a); }
+NATIVE("pq.push") { Vec* v = V(0); vecPush(v, a[1]); std::push_heap(v->data, v->data + v->len, Order{v->t}); }
+NATIVE("pq.pop") {
+    Vec* v = V(0);
+    if (!v->len) rtError(c, "빈 priority_queue에서 pop을 했습니다");
+    std::pop_heap(v->data, v->data + v->len, Order{v->t});
+    v->data[--v->len].p = nullptr;
+}
+NATIVE("pq.make") { Vec* v = V(0); std::make_heap(v->data, v->data + v->len, Order{v->t}); }
+NATIVE("noop") {}
+NATIVE("less") { a[0].i = slotLess(c->prog->types[a[2].i], a[0], a[1]); }
+// set<int> s(v.begin(), v.end()): a[0] new container, a[1] source, a[2] type of the source, a[3] backwards, a[4] pair type
+NATIVE("collect") {
+    Type *t = *(Type**)a[0].p, *st = c->prog->types[a[2].i], *pt = c->prog->types[a[4].i];
+    Vec* all = mkVec(vecOf(K::String), 0);  // any element type that is not atomic will do
+    if (st->k == K::String) for (int64_t i = 0; i < S(1)->len; i++) vecPush(all, SI((int8_t)S(1)->data[i]));
+    else if (st->k == K::Vector) for (int64_t i = 0; i < V(1)->len; i++) vecPush(all, deepCopy(st->elem, V(1)->data[i]));
+    else onMap(a[1].p, [&](auto& m) { for (auto& kv : m) vecPush(all, entry(st, kv, pt)); });
+    if (a[3].i) std::reverse(all->data, all->data + all->len);
+    for (int64_t i = 0; i < all->len; i++) {
+        Slot x = all->data[i];
+        if (t->k == K::Vector) vecPush(V(0), x);
+        else if (t->k == K::String) { char ch = (char)x.i; strAppend(S(0), &ch, 1); }
+        else if (t->k == K::Set) onMap(a[0].p, [&](auto& m) { m.emplace(x, SI(0)); });
+        else { auto* p = (StructObj*)x.p; onMap(a[0].p, [&](auto& m) { m.emplace(p->f[0], p->f[1]); }); }
+    }
+    if (t->k == K::Vector && t->name == "priority_queue") std::make_heap(V(0)->data, V(0)->data + V(0)->len, Order{t});
+}
 NATIVE("struct.assign") { auto *d = (StructObj*)a[0].p, *s = (StructObj*)a[1].p; for (size_t i = 0; i < d->t->fields.size(); i++) d->f[i] = s->f[i]; }
 NATIVE("panic") { rtError(c, toStd(a[0])); }
 
@@ -538,11 +624,14 @@ JsonVal* toJson(Type* t, Slot s) {
         case K::Json: return (JsonVal*)s.p;
         case K::Bool: v = jnew(JsonVal::Bool); v->i = s.i; return v;
         case K::Int: v = jnew(JsonVal::Num); v->i = s.i; v->d = (double)s.i; v->isInt = true; return v;
+        case K::ULong: v = jnew(JsonVal::Num); v->i = s.i; v->d = (double)(uint64_t)s.i; v->isInt = s.i >= 0; return v;
+        case K::Enum: v = jnew(JsonVal::Num); v->i = s.i; v->d = (double)s.i; v->isInt = true; return v;
+        case K::Set: v = jnew(JsonVal::Arr); onMap(s.p, [&](auto& m) { for (auto& kv : m) v->arr.push_back(toJson(t->key, kv.first)); }); return v;
         case K::Double: v = jnew(JsonVal::Num); v->d = s.d; return v;
         case K::Char: v = jnew(JsonVal::Str); { char ch = (char)s.i; v->s = mkStr(&ch, 1); } return v;
         case K::String: v = jnew(JsonVal::Str); v->s = (Str*)deepCopy(t, s).p; return v;
         case K::Vector: v = jnew(JsonVal::Arr); for (int64_t i = 0; i < ((Vec*)s.p)->len; i++) v->arr.push_back(toJson(t->elem, ((Vec*)s.p)->data[i])); return v;
-        case K::Map: v = jnew(JsonVal::Obj); for (auto& [k, x] : ((MapObj*)s.p)->m) v->obj.push_back({mkStr(display(t->key, k)), toJson(t->elem, x)}); return v;
+        case K::Map: v = jnew(JsonVal::Obj); onMap(s.p, [&](auto& m) { for (auto& kv : m) v->obj.push_back({mkStr(display(t->key, kv.first)), toJson(t->elem, kv.second)}); }); return v;
         case K::Struct: v = jnew(JsonVal::Obj); for (size_t i = 0; i < t->fields.size(); i++) v->obj.push_back({mkStr(t->fieldNames[i]), toJson(t->fields[i], ((StructObj*)s.p)->f[i])}); return v;
         case K::Pointer: return s.p ? toJson(t->elem, s) : jnew(JsonVal::Null);
         default: return jnew(JsonVal::Null);
@@ -555,21 +644,29 @@ Slot fromJson(Ctx* c, Type* t, JsonVal* v) {
     switch (t->k) {
         case K::Json: return SP(v);
         case K::Bool: if (v->t == JsonVal::Null) return SI(0); if (v->t != JsonVal::Bool) bad(); return SI(v->i);
-        case K::Int: if (v->t != JsonVal::Num) bad(); return SI(v->isInt ? v->i : (int64_t)v->d);
-        case K::Double: if (v->t != JsonVal::Num) bad(); return SD(v->d);
+        case K::Int: case K::Enum: {
+            if (v->t != JsonVal::Num) bad();
+            int64_t n = v->isInt ? v->i : (int64_t)v->d;
+            if (wrapInt(n, t->wrap()) != n) rtError(c, "json 숫자 " + std::to_string(n) + "은(는) " + t->str() + " 범위를 벗어났습니다");
+            return SI(n);
+        }
+        case K::ULong: if (v->t != JsonVal::Num) bad(); return SI(v->isInt ? v->i : (int64_t)(uint64_t)v->d);
+        case K::Set: { if (v->t != JsonVal::Arr) bad(); Slot o = defaultVal(t); for (auto* x : v->arr) { Slot e = fromJson(c, t->key, x); onMap(o.p, [&](auto& m) { m.emplace(e, SI(0)); }); } return o; }
+        case K::Double: if (v->t != JsonVal::Num) bad(); return SD(t->bits == 32 ? (float)v->d : v->d);
         case K::String: if (v->t != JsonVal::Str) bad(); return SP(mkStr(v->s->data, v->s->len));
         case K::Vector: { if (v->t != JsonVal::Arr) bad(); Vec* o = mkVec(t, 0); for (auto* x : v->arr) vecPush(o, fromJson(c, t->elem, x)); return SP(o); }
-        case K::Map: { if (v->t != JsonVal::Obj || t->key->k != K::String) bad(); auto* m = new (GC) MapObj(t); for (auto& [k, x] : v->obj) m->m[SP(k)] = fromJson(c, t->elem, x); return SP(m); }
+        case K::Map: { if (v->t != JsonVal::Obj || t->key->k != K::String) bad(); Slot o = defaultVal(t); for (auto& [k, x] : v->obj) { Slot e = fromJson(c, t->elem, x); onMap(o.p, [&](auto& m) { m[SP(k)] = e; }); } return o; }
         case K::Struct: {
             if (v->t != JsonVal::Obj) bad();
-            auto* o = mkStruct(t);
-            for (size_t i = 0; i < t->fields.size(); i++) { JsonVal* x = jget(v, t->fieldNames[i]); o->f[i] = x ? fromJson(c, t->fields[i], x) : defaultVal(t->fields[i]); }
+            auto* o = (StructObj*)defaultVal(t).p;
+            for (size_t i = 0; i < t->fields.size(); i++) if (JsonVal* x = jget(v, t->fieldNames[i])) o->f[i] = fromJson(c, t->fields[i], x);
             return SP(o);
         }
         default: bad();
     }
     return SI(0);
 }
+NATIVE("json.to") { a[0] = fromJson(c, c->prog->types[a[1].i], J(0)); }
 NATIVE("json.getk") {
     if (J(0)->t != JsonVal::Obj) rtError(c, std::string("json ") + jname(J(0)) + "에서 \"" + toStd(a[1]) + "\" 키를 찾을 수 없습니다");
     JsonVal* v = jget(J(0), sv(a[1]));

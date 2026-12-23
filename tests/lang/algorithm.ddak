@@ -1,4 +1,4 @@
-int seed = 1;
+long long seed = 1;
 int rnd(int n) { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 65536 % n; }
 void show(vector<int> v) { for (int x : v) cout << x << ","; cout << endl; }
 int main() {

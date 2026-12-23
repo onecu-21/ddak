@@ -1,0 +1,2 @@
+// reflocal.ddak:2:30: 에러: 지역 변수의 참조는
+int& f() { int x = 1; return x; } int main(){ cout << f(); }

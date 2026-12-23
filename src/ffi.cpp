@@ -74,8 +74,13 @@ struct Impl : FFI {
         if (q->isVoidType()) { out.k = K::Void; return; }
         if (q->isBooleanType()) { out.k = K::Bool; return; }
         if (q->isSpecificBuiltinType(BuiltinType::Char_S)) { out.k = K::Char; return; }
-        if (q->isIntegralOrEnumerationType()) { out.k = K::Int; return; }
-        if (q->isFloatingType()) { out.k = K::Double; return; }
+        if (q->isIntegralOrEnumerationType()) {
+            out.bits = (int)std::min<uint64_t>(64, C.getTypeSize(q));
+            out.uns = q->isUnsignedIntegerOrEnumerationType() && !(q->isEnumeralType() && out.bits == 32);  // plain enums act as int
+            out.k = out.bits == 8 ? K::Char : out.uns && out.bits == 64 ? K::ULong : K::Int;
+            return;
+        }
+        if (q->isFloatingType()) { out.k = K::Double; out.bits = q->isSpecificBuiltinType(BuiltinType::Float) ? 32 : 64; return; }
         if (q->isNullPtrType()) { out.k = K::Null; return; }
         if (q->isArrayType()) q = C.getArrayDecayedType(q);
         if (auto* p = q->getAs<PointerType>())
@@ -92,7 +97,7 @@ struct Impl : FFI {
             if (top && t == "std::vector") {
                 FType e;
                 classify(s->getTemplateArgs()[0].getAsType(), e, false);
-                if (e.k == K::Bool || e.k == K::Char || e.k == K::Int || e.k == K::Double || e.k == K::String) { out.k = K::Vector; out.elem = e.k; return; }
+                if (e.k == K::Bool || e.k == K::Char || e.k == K::Int || e.k == K::ULong || e.k == K::Double || e.k == K::String) { out.k = K::Vector; out.elem = e.k; out.bits = e.bits; out.uns = e.uns; return; }
             }
         }
         out.k = K::Foreign;

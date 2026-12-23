@@ -1,0 +1,18 @@
+import json;
+enum class C { A, B };
+struct S { set<int> s; C c; unordered_map<string, int> m; int n = 5; float f; };
+struct N { int v; };
+int f(int a, int b = 5) { return a + b; }
+void g(channel<int> c, int k = 7) { c <- k; }
+void g(channel<int> c, string s) { c <- (int)s.size(); }
+string kind(bool b) { return "bool"; }
+string kind(string s) { return "string"; }
+int main() {
+    S a; a.s = {3, 1}; a.c = C::B; a.m["k"] = 2; a.f = 0.5; cout << json::dump(a) << " " << a.c << endl;
+    S b = json::parse("{\"s\":[9,9,1],\"c\":1}"); cout << b.s << b.n << (b.c == C::B) << endl;
+    auto [bad, err] = json::parse("{\"n\":3000000000}"); S big; auto [x, e] = f(bad["n"]); cout << e << endl;
+    set<int> s = {1, 5}; auto [v, e1] = s.lower_bound(3); auto [w, e2] = s.upper_bound(5); cout << v << (e2 != nullptr) << endl;
+    auto p = new N{1}; set<N*> ps; ps.insert(p); ps.insert(p); unordered_map<N*, int> pm; pm[p] = 4; cout << ps.size() << pm[p] << endl;
+    channel<int> c(3); go g(c); go g(c, 2); go g(c, "abc"); int t = 0; for (int i = 0; i < 3; i++) t += <-c; cout << t << endl;
+    int set = 3, queue = 4; if (set < 5 && queue > 1) cout << set << kind("s") << kind(true) << endl;
+}

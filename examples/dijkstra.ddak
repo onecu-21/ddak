@@ -1,0 +1,31 @@
+using ll = long long;
+
+struct State {
+    int node;
+    ll dist;
+    State(int node, ll dist) : node(node), dist(dist) {}
+    bool operator<(const State& o) const { return dist > o.dist; }  // 가까운 것부터
+};
+
+int main() {
+    unordered_map<int, vector<pair<int, ll>>> graph;
+    auto road = [&](int a, int b, ll cost) { graph[a].push_back({b, cost}); graph[b].push_back({a, cost}); };
+    road(1, 2, 7); road(1, 3, 9); road(1, 6, 14); road(2, 3, 10);
+    road(2, 4, 15); road(3, 4, 11); road(3, 6, 2); road(4, 5, 6); road(5, 6, 9);
+
+    vector<ll> best(7, LLONG_MAX);
+    priority_queue<State> q;
+    best[1] = 0;
+    q.emplace(1, 0);
+    while (!q.empty()) {
+        auto [node, dist] = q.top();
+        q.pop();
+        if (dist > best[node]) continue;
+        for (auto [next, cost] : graph[node]) {
+            if (dist + cost >= best[next]) continue;
+            best[next] = dist + cost;
+            q.emplace(next, best[next]);
+        }
+    }
+    for (int i = 1; i <= 6; i++) cout << i << "번까지 " << best[i] << endl;
+}

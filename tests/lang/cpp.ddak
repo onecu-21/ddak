@@ -14,7 +14,7 @@ int main() {
     std::ostringstream os; os << 42 << " " << s; cout << os.str() << endl;
     shape::Circle c(2.0); c.scale(1.5); cout << c.area():.3 << " " << c.r << " " << c << endl;
     auto v = shape::firstSquares(5); cout << v << " " << shape::sum(v) << " " << shape::twice(21) << endl;
-    int n = 1; string t = "x"; shape::fill(n, t); cout << n << t << endl;
+    long long n = 1; string t = "x"; shape::fill(n, t); cout << n << t << endl;
     cout << shape::apply([=](int x) { return x * n; }, 6) << " " << SHAPE_MAX << " " << shape::Red + 1 << endl;
     sqlite3* db = nullptr;
     if (sqlite3_open(":memory:", &db) != SQLITE_OK) return 1;

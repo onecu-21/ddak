@@ -16,7 +16,7 @@ int main() {
     auto m = http::get(base + "/missing"); cout << m.status << m.body << m.headers["x-a"] << endl;
     cout << http::request("PUT", base + "/put", "zz").body << "|" << http::get(base + "/move").body << endl;
     cout << http::get("http://localhost:" + to_string(port + 1) + "/z").body << endl;
-    channel<string> c; int t0 = time::now_ms();
+    channel<string> c; long long t0 = time::now_ms();
     for (int i = 0; i < 20; i++) go [=] { c <- http::get(base + "/slow").body; }();
     int n = 0; for (int i = 0; i < 20; i++) n += (<-c).size();
     cout << n << " " << (time::now_ms() - t0 < 1500) << endl;

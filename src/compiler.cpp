@@ -10,6 +10,7 @@
 #include <functional>
 #include <set>
 #include <sstream>
+#include <utility>
 
 namespace fs = std::filesystem;
 SourceFiles gSources;
@@ -26,6 +27,9 @@ struct FuncSym {
     int index = -1;
     std::string native;
     Type* self = nullptr;
+    bool retRef = false;       // returns T&: the call leaves a Slot* behind
+    FuncSym* next = nullptr;   // other functions of the same name
+    size_t required() const { size_t n = 0; while (n < params.size() && !d->params[n].def) n++; return n; }
 };
 struct StructSym {
     StructDecl* d = nullptr;
@@ -34,9 +38,20 @@ struct StructSym {
     StructSym* base = nullptr;
     std::map<std::string, FuncSym*> methods;
     std::map<std::string, Type*> props;  // native classes
+    FuncSym* ctors = nullptr;
 };
 struct GlobalSym { Stmt* d; Module* m; Type* t = nullptr; int index = 0; bool ready = false; bool isConst = false; };
-struct Sym { FuncSym* f = nullptr; StructSym* s = nullptr; GlobalSym* g = nullptr; bool priv = false; };
+struct Sym {
+    FuncSym* f = nullptr;
+    StructSym* s = nullptr;
+    GlobalSym* g = nullptr;
+    bool priv = false;
+    Type* en = nullptr;              // enum, or the type of an enumerator when isVal
+    bool isVal = false;
+    int64_t val = 0;
+    AliasDecl* alias = nullptr;
+    Module* m = nullptr;             // where the alias was written
+};
 
 struct Module {
     std::string path, name;
@@ -49,7 +64,7 @@ struct Module {
     bool foreign = false;
 };
 
-struct Val { Type* t = nullptr; int r = -1; bool owned = false; };
+struct Val { Type* t = nullptr; int r = -1; bool owned = false; int ref = -1; };  // ref: register with the Slot* a T& function returned
 
 struct Local {
     std::string name;
@@ -84,6 +99,7 @@ struct Fn {
     StructSym* self = nullptr;
     char capture = 0;
     std::vector<std::vector<int>*> breaks, continues;
+    bool retRef = false;
     int tryErr = -1;             // `auto [v, err] = expr`: failing natives store here and jump out
     std::vector<int> tryJumps;
 };
@@ -113,15 +129,28 @@ struct Compiler {
     std::vector<std::string> foreignLines, links;
     Fn* F = nullptr;
     Pos at;
+    std::map<FuncDecl*, FuncSym*> symOf;
+    std::map<Type*, std::map<std::string, Sym>> enumItems;
+    std::set<AliasDecl*> resolving;
+    bool plainLong = false;                    // spell 64-bit integers `long` instead of `long long` in C++ code
+    Type *tShort, *tLong, *tUShort, *tUInt, *tULong, *tUChar, *tFloat, *tOStream, *tIStream;
     Type *tVoid, *tBool, *tChar, *tInt, *tDouble, *tString, *tNull, *tJson, *tWG, *tMutex, *tError;
 
     // ---------- types ----------
     Type* add(Type* t) { t->id = (int)P->types.size(); P->types.push_back(t); return t; }
     Type* prim(K k) { auto* t = new Type; t->k = k; return add(t); }
-    Type* compose(K k, Type* elem, Type* key = nullptr) {
+    Type* primInt(K k, int bits, bool uns) { auto* t = prim(k); t->bits = bits; t->uns = uns; return t; }
+    struct Extra { std::string name; bool hash = false; int order = 0; Type* cmpT = nullptr; };
+    Type* compose(K k, Type* elem, Type* key = nullptr) { return compose(k, elem, key, Extra()); }
+    Type* compose(K k, Type* elem, Type* key, const Extra& x) {
         std::string id = std::to_string((int)k) + ":" + std::to_string(elem->id) + ":" + (key ? std::to_string(key->id) : "");
+        id += ":" + x.name + ":" + std::to_string(x.hash) + std::to_string(x.order) + (x.cmpT ? std::to_string(x.cmpT->id) : "");
         auto& t = interned[id];
-        if (!t) { auto* n = new Type; n->k = k; n->elem = elem; n->key = key; t = add(n); }
+        if (!t) {
+            auto* n = new Type;
+            n->k = k; n->elem = elem; n->key = key; n->name = x.name; n->hash = x.hash; n->order = x.order; n->cmpT = x.cmpT;
+            t = add(n);
+        }
         return t;
     }
     Type* vec(Type* e) { return compose(K::Vector, e); }
@@ -152,20 +181,46 @@ struct Compiler {
         switch (f.k) {
             case K::Void: return tVoid;
             case K::Bool: return tBool;
-            case K::Char: return tChar;
-            case K::Int: return tInt;
-            case K::Double: return tDouble;
+            case K::Char: return f.uns ? tUChar : tChar;
+            case K::Int: return f.bits >= 64 ? tLong : f.bits == 16 ? f.uns ? tUShort : tShort : f.uns ? tUInt : tInt;
+            case K::ULong: return tULong;
+            case K::Double: return f.bits == 32 ? tFloat : tDouble;
             case K::String: return tString;
             case K::Null: return tNull;
-            case K::Vector: { FType e; e.k = f.elem; return vec(foreignType(e)); }
+            case K::Vector: { FType e; e.k = f.elem; e.bits = f.bits; e.uns = f.uns; return vec(foreignType(e)); }
             default: break;
         }
         auto& t = interned["F" + f.name];
         if (!t) { auto* n = new Type; n->k = K::Foreign; n->name = f.name; t = add(n); }
         return t;
     }
-    static bool num(Type* t) { return t->k == K::Int || t->k == K::Double || t->k == K::Char || t->k == K::Bool; }
-    static bool integral(Type* t) { return t->k == K::Int || t->k == K::Char || t->k == K::Bool; }
+    static bool integral(Type* t) { return t->k == K::Int || t->k == K::ULong || t->k == K::Char || t->k == K::Bool || (t->k == K::Enum && t->uns); }
+    static bool num(Type* t) { return integral(t) || t->k == K::Double; }
+    static bool seq(Type* t) { return t->k == K::Vector && (t->name.empty() || t->name == "deque"); }  // has v[i]
+    // C++ rules: small integers become int; then the wider type wins, and unsigned wins a tie.
+    Type* promote(Type* t) { return t->k == K::Double || t->k == K::ULong || (t->k == K::Int && t->bits >= 32) ? t : tInt; }
+    Type* common(Type* a, Type* b) {
+        if (a->k == K::Double || b->k == K::Double) return a->k != K::Double ? b : b->k != K::Double ? a : a->bits == 32 ? b : a;
+        a = promote(a); b = promote(b);
+        if (a == b) return a;
+        if (a->k == K::ULong || b->k == K::ULong) return tULong;
+        return a->bits != b->bits ? (a->bits > b->bits ? a : b) : tUInt;
+    }
+    static bool fits(Type* f, Type* to) {  // every value of f is also a value of to, in the same representation
+        if (!to->wrap() || f->k == K::Bool) return true;
+        if (f->k == K::ULong) return false;
+        int fb = f->k == K::Char ? 8 : f->k == K::Enum ? 32 : f->bits, tb = std::abs(to->wrap());
+        bool fu = f->k != K::Enum && f->uns, tu = to->wrap() > 0;
+        return fu == tu ? fb <= tb : fu && fb < tb;
+    }
+    bool hasLess(Type* t) { return t->lessFn != -1; }
+    bool keyable(Type* t, bool hash) {
+        if (num(t) || t->k == K::String || t->k == K::Enum || t->k == K::Pointer) return true;
+        if (t->k == K::Vector) return keyable(t->elem, hash);
+        if (t->k != K::Struct) return false;
+        if (t->name.rfind("pair<", 0) == 0) return keyable(t->fields[0], hash) && keyable(t->fields[1], hash);
+        return hash || hasLess(t);
+    }
 
     static std::string spell(TypeNode* n) {
         std::string s = n->name;
@@ -180,7 +235,7 @@ struct Compiler {
     Type* resolve(TypeNode* n, Module* m) {
         std::string s = n->name;
         static const std::set<std::string> own = {"std::string", "std::vector", "std::map", "std::pair"};
-        if (own.count(s)) s = s.substr(5);
+        if (own.count(s) || (!m->foreign && s.rfind("std::", 0) == 0)) s = s.substr(5);
         auto need = [&](size_t k) {
             if (n->args.size() != k) fail(n->pos, s + "에는 타입이 " + std::to_string(k) + "개 필요합니다: " + s + "<...>");
         };
@@ -188,9 +243,14 @@ struct Compiler {
             if (n->pointer) fail(n->pos, "포인터는 struct에만 쓸 수 있습니다. 값을 함수에서 바꾸려면 " + t->str() + "& 를 쓰세요");
             return t;
         };
+        const std::map<std::string, Type*> nums = {
+            {"int", tInt}, {"int32_t", tInt}, {"short", tShort}, {"int16_t", tShort}, {"int8_t", tChar},
+            {"long", tLong}, {"long long", tLong}, {"int64_t", tLong}, {"ptrdiff_t", tLong}, {"ssize_t", tLong},
+            {"unsigned int", tUInt}, {"uint32_t", tUInt}, {"unsigned short", tUShort}, {"uint16_t", tUShort}, {"unsigned char", tUChar}, {"uint8_t", tUChar},
+            {"unsigned long", tULong}, {"unsigned long long", tULong}, {"uint64_t", tULong}, {"size_t", tULong},
+            {"float", tFloat}, {"double", tDouble}};
         if (s == "void") return noPtr(tVoid);
-        if (s == "int") return noPtr(tInt);
-        if (s == "double") return noPtr(tDouble);
+        if (auto it = nums.find(s); it != nums.end() && !(m->foreign && n->pointer)) return noPtr(it->second);
         if (s == "bool") return noPtr(tBool);
         if (s == "char") {
             if (n->pointer) fail(n->pos, "char* 대신 string을 쓰세요");
@@ -202,11 +262,27 @@ struct Compiler {
         if (s == "vector") { need(1); return noPtr(vec(value(n->args[0].get(), m))); }
         if (s == "channel") { need(1); return noPtr(compose(K::Channel, value(n->args[0].get(), m))); }
         if (s == "pair") { need(2); return noPtr(pairOf(value(n->args[0].get(), m), value(n->args[1].get(), m))); }
-        if (s == "map") {
-            need(2);
+        bool mine = n->args.empty() && m->syms.count(s);  // the program's own struct may use one of these names
+        if (!mine && (s == "map" || s == "unordered_map" || s == "set" || s == "unordered_set")) {
+            bool isMap = s.find("map") != std::string::npos, hash = s[0] == 'u';
+            size_t want = isMap ? 2 : 1;
+            if (n->args.size() != want && (hash || n->args.size() != want + 1)) need(want);
             Type* k = value(n->args[0].get(), m);
-            if (!num(k) && k->k != K::String) fail(n->args[0]->pos, "map의 키는 숫자, char, string만 됩니다");
-            return noPtr(compose(K::Map, value(n->args[1].get(), m), k));
+            Extra x;
+            x.hash = hash;
+            if (n->args.size() > want) ordering(n->args[want].get(), m, x);
+            if (!keyable(k, hash || x.order == 2)) fail(n->args[0]->pos, k->k == K::Struct ? k->str() + "을(를) " + s + "의 키로 쓰려면 bool operator<(const " + k->str() + "& o) const 를 정의하세요" : k->str() + "은(는) " + s + "의 키로 쓸 수 없습니다");
+            return noPtr(compose(isMap ? K::Map : K::Set, isMap ? value(n->args[1].get(), m) : tBool, k, x));
+        }
+        if (!mine && (s == "deque" || s == "stack" || s == "queue")) { need(1); Extra x; x.name = s; return noPtr(compose(K::Vector, value(n->args[0].get(), m), nullptr, x)); }
+        if (!mine && s == "priority_queue") {
+            if (n->args.size() != 1 && n->args.size() != 3) fail(n->pos, "priority_queue<T> 또는 priority_queue<T, vector<T>, greater<T>> 형태로 쓰세요");
+            Type* e = value(n->args[0].get(), m);
+            Extra x;
+            x.name = s;
+            if (n->args.size() == 3) ordering(n->args[2].get(), m, x);
+            if (x.order != 2 && !sortable(e)) fail(n->args[0]->pos, e->str() + "은(는) 비교할 수 없습니다" + (e->k == K::Struct ? ". bool operator<(const " + e->str() + "& o) const 를 정의하세요" : ""));
+            return noPtr(compose(K::Vector, e, nullptr, x));
         }
         if (s == "func") {
             if (n->args.empty()) fail(n->pos, "func<반환 타입, 인자 타입...> 형태로 쓰세요");
@@ -220,7 +296,18 @@ struct Compiler {
         }
         if (s == "Value" && m->builtin && m->name == "json") return tJson;
         if (s == "auto") fail(n->pos, "여기에는 auto를 쓸 수 없습니다");
+        if (s == "ostream") return noPtr(tOStream);
+        if (s == "istream") return noPtr(tIStream);
         if (Sym* y = lookup(s, m, n->pos)) {
+            if (y->alias) {
+                if (!resolving.insert(y->alias).second) fail(n->pos, "'" + s + "'이(가) 자기 자신을 가리킵니다");
+                Type* t = resolve(y->alias->type.get(), y->m);
+                resolving.erase(y->alias);
+                if (!n->pointer) return t;
+                if (t->k != K::Struct || n->pointer > 1) return noPtr(t);
+                return compose(K::Pointer, t);
+            }
+            if (y->en && !y->isVal) return noPtr(y->en);
             if (!y->s) fail(n->pos, "'" + s + "'는 타입이 아닙니다");
             Type* t = y->s->t;
             if (t->k == K::Native) return t;  // built-in classes are always handles
@@ -240,8 +327,23 @@ struct Compiler {
             fail(n->pos, "C/C++ 타입 '" + spell(n) + "'를 찾을 수 없습니다: " + err);
         }
         std::vector<std::string> names = {"int", "double", "bool", "char", "string", "vector", "map", "channel", "void", "error"};
-        for (auto& [k, v] : m->syms) if (v.s) names.push_back(k);
+        for (auto* x : {"long long", "unsigned", "size_t", "set", "unordered_map", "unordered_set", "deque", "stack", "queue", "priority_queue", "pair"}) names.push_back(x);
+        for (auto& [k, v] : m->syms) if (v.s || v.en || v.alias) names.push_back(k);
+        if (s == "tuple" || s == "optional" || s == "multiset" || s == "multimap" || s == "list" || s == "bitset") fail(n->pos, s + "은(는) 아직 없습니다");
         fail(n->pos, "'" + s + "'라는 타입이 없습니다" + suggest(s, names));
+    }
+    // The third argument of set, map and priority_queue.
+    void ordering(TypeNode* n, Module* m, Extra& x) {
+        std::string s = n->name.rfind("std::", 0) == 0 ? n->name.substr(5) : n->name;
+        if (s == "less") return;
+        if (s == "greater") { x.order = 1; return; }
+        Type* t = resolve(n, m);
+        bool ok = false;
+        if (t->k == K::Struct && structOf.count(t)) for (auto& f : structOf[t]->d->methods) ok |= f->name == "operator()" && f->params.size() == 2;
+        if (!ok) fail(n->pos, "비교 타입은 less, greater, 또는 bool operator()(a, b)가 있는 struct여야 합니다");
+        checkCmp(t);
+        x.order = 2;
+        x.cmpT = t;
     }
     Type* value(TypeNode* n, Module* m, bool refOk = false) {
         if (n->ref && !refOk) fail(n->pos, "참조는 지역 변수와 매개변수에만 쓸 수 있습니다");
@@ -266,6 +368,15 @@ struct Compiler {
             std::string ns = name.substr(0, c), id = name.substr(c + 2);
             auto it = m->named.find(ns);
             if (it == m->named.end()) {
+                if (Sym* e = ns == "std" ? nullptr : lookup(ns, m, pos)) {  // Color::Red
+                    Type* t = e->alias ? resolve(e->alias->type.get(), e->m) : e->isVal ? nullptr : e->en;
+                    if (t && t->k == K::Enum) {
+                        auto& items = enumItems[t];
+                        auto v = items.find(id);
+                        if (v == items.end()) fail(pos, t->name + "에 '" + id + "'가 없습니다" + suggest(id, t->fieldNames));
+                        return &v->second;
+                    }
+                }
                 if (!m->foreign && modulePrelude(ns)) fail(pos, "'" + ns + "' 모듈을 쓰려면 파일 위에 import " + ns + "; 를 추가하세요");
                 return nullptr;
             }
@@ -361,18 +472,45 @@ struct Compiler {
     }
 
     void define(Module* m, const std::string& n, Sym s, Pos pos) {
-        if (m->syms.count(n)) fail(pos, "'" + n + "'이(가) 이미 정의되어 있습니다");
+        auto it = m->syms.find(n);
+        if (it != m->syms.end()) {
+            if (s.f && it->second.f) { overloadWith(it->second.f, s.f, pos); return; }
+            fail(pos, "'" + n + "'이(가) 이미 정의되어 있습니다");
+        }
         m->syms[n] = s;
+    }
+    void overloadWith(FuncSym*& head, FuncSym* f, Pos pos) {
+        if (!head) { head = f; return; }
+        for (FuncSym* o = head; o; o = o->next) {
+            if (o->params != f->params) continue;
+            if (o->self && o->d->isConst != f->d->isConst) {  // T& f() and const T& f() const: constness does not matter here
+                if (f->d->isConst) return;
+                f->next = o->next;
+                if (head == o) head = f;
+                else for (FuncSym* q = head; q; q = q->next) if (q->next == o) { q->next = f; break; }
+                return;
+            }
+            fail(pos, "'" + f->d->name + "'이(가) 같은 인자로 이미 정의되어 있습니다");
+        }
+        if (!f->native.empty()) fail(pos, "'" + f->d->name + "'이(가) 이미 정의되어 있습니다");
+        FuncSym** p = &head;
+        while (*p) p = &(*p)->next;
+        *p = f;
     }
     FuncSym* signature(FuncDecl* d, Module* m, Type* self) {
         auto* f = new FuncSym;
         f->d = d; f->m = m; f->self = self;
         f->ret = resolve(d->ret.get(), m);
-        if (d->ret->ref) fail(d->ret->pos, "함수는 참조를 반환할 수 없습니다");
+        symOf[d] = f;
+        f->retRef = d->ret->ref && f->ret->k != K::Stream;
+        if (f->retRef && (f->ret->k == K::Void || d->memo)) fail(d->ret->pos, "여기에는 참조를 쓸 수 없습니다");
         for (auto& p : d->params) {
-            f->params.push_back(value(p.type.get(), m, true));
-            f->ref.push_back(!p.type->ref ? 0 : p.type->isConst ? 'c' : '&');
+            Type* t = value(p.type.get(), m, true);
+            f->params.push_back(t);
+            f->ref.push_back(!p.type->ref || t->k == K::Stream ? 0 : p.type->isConst ? 'c' : '&');
+            if (p.def && f->ref.back() == '&') fail(p.pos, "참조(&) 인자에는 기본값을 줄 수 없습니다");
         }
+        if (d->name.rfind("operator", 0) == 0) checkOperator(f, self);
         if (d->memo) {
             if (self) fail(d->pos, "memo는 일반 함수에만 붙일 수 있습니다");
             if (f->ret->k == K::Void) fail(d->pos, "memo 함수는 값을 반환해야 합니다");
@@ -384,12 +522,81 @@ struct Compiler {
             auto* fn = new Function;
             fn->name = self ? self->name + "." + d->name : d->name;
             fn->memo = d->memo;
+            if (self) fn->refs = "s";
+            for (char c : f->ref) fn->refs += c ? c : 'v';
             f->index = (int)P->funcs.size();
             P->funcs.push_back(fn);
         }
         return f;
     }
+    void checkOperator(FuncSym* f, Type* self) {
+        std::string o = f->d->name.substr(8);
+        size_t n = f->params.size() + (self ? 1 : 0);
+        if (o == "()") return;
+        bool user = self;
+        for (auto* t : f->params) user |= t->k == K::Struct || t->k == K::Enum;
+        if (!user) fail(f->d->pos, "연산자는 struct나 enum에만 만들 수 있습니다");
+        static const std::set<std::string> one = {"!", "~", "++", "--"}, both = {"+", "-", "*", "&"};
+        size_t want = one.count(o) ? 1 : 2;
+        if ((o == "++" || o == "--") && n == 2 && f->params.back() == tInt) return;  // postfix
+        if (n != want && !(both.count(o) && n == 1)) fail(f->d->pos, "operator" + o + "의 인자 개수가 맞지 않습니다");
+        // The runtime calls these when sorting, searching and comparing.
+        if ((o == "<" || o == "==") && f->ret->k != K::Bool) fail(f->d->pos, "operator" + o + "은(는) bool을 반환해야 합니다");
+        if (o == "<" || o == "==") for (char c : f->ref) if (c == '&') fail(f->d->pos, "operator" + o + "의 인자는 const T& 로 받으세요");
+    }
+    int64_t constant(ExprP e, Module* m, const std::map<std::string, Sym>& own) {
+        auto sub = [&](int i) { return constant(e->a[i], m, own); };
+        if (e->kind == Ex::Int) return literal(e).second;
+        if (e->kind == Ex::Char) return (int8_t)e->text[0];
+        if (e->kind == Ex::Name) {
+            auto it = own.find(e->text);
+            if (it != own.end()) return it->second.val;
+            Sym* s = lookup(e->text, m, e->pos);
+            if (s && s->isVal) return s->val;
+        }
+        if (e->kind == Ex::Unary && e->text == "-") return -sub(0);
+        if (e->kind == Ex::Unary && e->text == "~") return ~sub(0);
+        if (e->kind == Ex::Binary) {
+            int64_t a = sub(0), b = sub(1);
+            const std::string& o = e->text;
+            if (o == "+") return a + b;
+            if (o == "-") return a - b;
+            if (o == "*") return a * b;
+            if (o == "|") return a | b;
+            if (o == "&") return a & b;
+            if (o == "<<") return (int64_t)((uint64_t)a << (b & 63));
+        }
+        fail(e->pos, "enum의 값은 정수 상수여야 합니다");
+    }
+    void declareEnum(Module* m, EnumDecl& d) {
+        Type* t = prim(K::Enum);
+        t->name = d.name;
+        t->uns = !d.scoped;
+        Sym s;
+        s.en = t; s.priv = d.isPrivate;
+        define(m, d.name, s, d.pos);
+        auto& items = enumItems[t];
+        int64_t next = 0;
+        for (auto& it : d.items) {
+            if (it.def) next = constant(it.def, m, items);
+            if (next != (int32_t)next) fail(it.pos, "enum 값이 int 범위를 벗어났습니다");
+            if (items.count(it.name)) fail(it.pos, "'" + it.name + "'이(가) 두 번 선언되었습니다");
+            Sym v;
+            v.en = t; v.isVal = true; v.val = next++; v.priv = d.isPrivate;
+            items[it.name] = v;
+            t->fieldNames.push_back(it.name);
+            t->values.push_back(v.val);
+            if (!d.scoped) define(m, it.name, v, it.pos);
+        }
+    }
     void declare() {
+        for (auto* m : order) for (auto& a : m->unit.aliases) {
+            auto it = m->syms.find(a.name);
+            if (it != m->syms.end() && it->second.alias && spell(it->second.alias->type.get()) == spell(a.type.get())) continue;  // written again in another function
+            Sym s;
+            s.alias = &a; s.m = m; s.priv = a.isPrivate;
+            define(m, a.name, s, a.pos);
+        }
         for (auto* m : order) for (auto& s : m->unit.structs) {
             auto* y = new StructSym;
             y->d = s.get(); y->m = m;
@@ -400,6 +607,13 @@ struct Compiler {
             structOf[y->t] = y;
             define(m, s->name, {nullptr, y, nullptr, s->isPrivate}, s->pos);
         }
+        for (auto* m : order) for (auto& e : m->unit.enums) declareEnum(m, e);
+        // Which structs can be compared must be known before types like set<P> are used; -2 stands for "index still unknown".
+        for (auto* m : order) {
+            for (auto& s : m->unit.structs) for (auto& d : s->methods) if (d->name == "operator<") m->syms[s->name].s->t->lessFn = -2;
+            for (auto& d : m->unit.funcs) if (d->name == "operator<" && d->params.size() == 2) resolve(d->params[0].type.get(), m)->lessFn = -2;
+        }
+        for (auto* m : order) for (auto& a : m->unit.aliases) resolve(a.type.get(), m);
         for (auto* m : order) for (auto& s : m->unit.structs) {
             auto* y = m->syms[s->name].s;
             if (!s->base.empty()) y->base = m->syms[s->base].s;
@@ -414,8 +628,11 @@ struct Compiler {
             for (auto& d : s->methods) {
                 auto* f = signature(d.get(), m, y->t);
                 if (!d->body) f->native = m->name + "::" + s->name + "." + d->name;
-                if (y->methods.count(d->name)) fail(d->pos, "메서드 '" + d->name + "'이(가) 두 번 정의되었습니다");
-                y->methods[d->name] = f;
+                overloadWith(d->isCtor ? y->ctors : y->methods[d->name], f, d->pos);
+                if (d->isCtor && f->params.size() == 1 && f->params[0] == y->t) fail(d->pos, "복사 생성자는 필요 없습니다. struct는 값으로 복사됩니다");
+                if (d->name == "operator()" && d->params.size() == 2 && f->ret->k == K::Bool && f->ref[0] != '&' && f->ref[1] != '&') y->t->callFn = f->index;
+                if (d->name == "operator<" && f->params[0] == y->t) y->t->lessFn = f->index;
+                if (d->name == "operator==" && f->params[0] == y->t) y->t->eqFn = f->index;
             }
         }
         for (auto* m : order) for (auto& s : m->unit.structs) {
@@ -426,6 +643,11 @@ struct Compiler {
             for (auto& d : m->unit.funcs) {
                 auto* f = signature(d.get(), m, nullptr);
                 if (!d->body) f->native = m->name + "::" + d->name;
+                if (d->name == "main" && f->retRef) fail(d->pos, "main은 int를 반환해야 합니다");
+                if (f->params.size() == 2 && f->params[0] == f->params[1] && f->params[0]->k == K::Struct) {
+                    if (d->name == "operator<") f->params[0]->lessFn = f->index;
+                    if (d->name == "operator==") f->params[0]->eqFn = f->index;
+                }
                 define(m, d->name, {f, nullptr, nullptr, d->isPrivate}, d->pos);
             }
             for (auto& [st, priv] : m->unit.globals) {
@@ -438,6 +660,14 @@ struct Compiler {
                 define(m, st->name, {nullptr, nullptr, g, priv}, st->pos);
             }
         }
+        for (auto* t : P->types) if (t->lessFn == -2) t->lessFn = -1;
+        declared = true;
+        for (auto* t : P->types) if (t->order == 2) checkCmp(t->cmpT);
+    }
+    bool declared = false;
+    void checkCmp(Type* t) {
+        if (declared && t->callFn < 0)
+            fail(structOf[t]->d->pos, t->name + "의 비교 함수는 bool operator()(const T& a, const T& b) const 형태여야 합니다");
     }
     void checkRecursive(Type* t, std::set<Type*>& path, Pos pos) {
         if (t->k != K::Struct) return;
@@ -500,7 +730,8 @@ struct Compiler {
     [[noreturn]] void mismatch(Type* from, Type* to, Pos pos) {
         std::string h;
         if (to->k == K::String && num(from)) h = ". to_string(...)을 쓰세요";
-        else if (num(to) && from->k == K::String) h = to->k == K::Double ? ". stod(...)을 쓰세요" : ". stoi(...)을 쓰세요";
+        else if (num(to) && from->k == K::String) h = to->k == K::Double ? ". stod(...)을 쓰세요" : to->k == K::Int && to->bits == 64 ? ". stoll(...)을 쓰세요" : ". stoi(...)을 쓰세요";
+        if (to->k == K::Enum || (from->k == K::Enum && num(to))) h = ". " + to->str() + "(...)로 직접 바꾸세요";
         if (fallible(from)) h = ". auto [값, err] = ... 로 받으세요";
         fail(pos, from->str() + "을(를) " + to->str() + "(으)로 바꿀 수 없습니다" + h);
     }
@@ -521,8 +752,14 @@ struct Compiler {
             emit(OP_NEWSTRUCT, r, d, 2, to->id);
             return {to, r, true};
         }
-        if (num(f) && num(to)) {
-            if (to->k == K::Double) { int r = dstOr(dst); emit(OP_I2F, r, v.r); return {to, r, true}; }
+        if (num(f) && num(to) && to->k != K::Enum) {
+            if (to->k == K::Double) {
+                if (f->k == K::Double && to->bits != 32) return {to, v.r, v.owned};
+                int r = dstOr(dst);
+                if (f->k != K::Double) emit(f->k == K::ULong ? OP_U2F : OP_I2F, r, v.r);
+                if (to->bits == 32) emit(OP_F32, r, f->k == K::Double ? v.r : r);
+                return {to, r, true};
+            }
             if (to->k == K::Bool) {
                 int r = dstOr(dst), z = alloc();
                 emit(OP_CONSTI, z);
@@ -530,25 +767,36 @@ struct Compiler {
                 return {to, r, true};
             }
             int s = v.r;
-            if (f->k == K::Double) { int r = dstOr(dst); emit(OP_F2I, r, s); s = r; }
-            if (to->k == K::Char) { int r = dstOr(dst); emit(OP_TRUNC8, r, s); s = r; }
+            if (f->k == K::Double) {
+                int r = dstOr(dst), w = to->wrap();
+                emit(OP_F2I, r, s, 0, to->k == K::ULong ? 2 : !w || w == 32 ? 0 : 1);
+                s = r;
+                if (w && w != -32) emit(OP_WRAP, r, r, 0, w);
+            } else if (!fits(f, to)) { int r = dstOr(dst); emit(OP_WRAP, r, s, 0, to->wrap()); s = r; }
             return {to, s, v.owned};
         }
         if (f->k == K::Null && (to->k == K::Pointer || to->k == K::Func || to->k == K::Native || to->k == K::Error || (to->k == K::Foreign && to->name.back() == '*')))
             return {to, v.r, true};
         if (to->k == K::Json) {
-            if (f->k == K::Null || (f->k != K::Pointer && f->k != K::Error && f->k != K::Func && f->k != K::Native && f->k != K::Foreign && f->k != K::Channel)) {
+            if (f->k == K::Null || (f->k != K::Pointer && f->k != K::Error && f->k != K::Stream && f->k != K::Func && f->k != K::Native && f->k != K::Foreign && f->k != K::Channel)) {
                 int r = dstOr(dst);
                 emit(OP_T2JSON, r, v.r, 0, f->id);
                 return {to, r, true};
             }
         }
         if (f->k == K::Json && (num(to) || to->isObj())) {
+            if (F->tryErr >= 0) return callNat("json.to", {v.r, constI(to->id, tInt, -1).r}, to);  // so that err can receive it
             int r = dstOr(dst);
             emit(OP_JSON2T, r, v.r, 0, to->id);
             return {to, r, true};
         }
         if (f->k == K::Native && derives(f, to)) return {to, v.r, v.owned};
+        if (to == tIStream && f->k == K::Bool) return constI(0, tIStream, dst);  // return is >> x;
+        if (to->k == K::Struct && structOf.count(to)) {  // implicit constructor
+            ExprP x = done(v, pos);
+            if (FuncSym* c = f->k == K::Foreign ? nullptr : implicitCtor(x, f, to)) return construct1(to, c, {x}, pos);
+        }
+        if (to->k == K::Func && f->k == K::Struct && f->callFn >= 0) return functor(v, to, pos);
         if (f->k == K::Foreign) {
             std::string e = to->k == K::String ? "std::string($0)" : "static_cast<" + cppType(to, pos) + ">($0)";
             return convert(foreign(e, {{v}}, pos), to, pos);
@@ -570,12 +818,15 @@ struct Compiler {
     }
     Val shared(ExprP e, Type* t) { return convert(expr(e, t), t, e->pos); }
     int cond(ExprP e) {
-        Val v = expr(e, tBool);
-        if (v.t->k == K::Json) v = convert(v, tBool, e->pos);
-        if (v.t->k == K::Foreign && v.t->name.back() != '*') return foreign("static_cast<bool>($0)", {{v}}, e->pos).r;
-        if (v.t->k == K::Double) v = convert(v, tBool, e->pos);
+        return truth(expr(e, tBool), e->pos);
+    }
+    int truth(Val v, Pos pos) {
+        if (v.t->k == K::Json) v = convert(v, tBool, pos);
+        if (v.t->k == K::Foreign && v.t->name.back() != '*') return foreign("static_cast<bool>($0)", {{v}}, pos).r;
+        if (v.t->k == K::Double) v = convert(v, tBool, pos);
+        if (v.t == tIStream) { int r = alloc(); emit(OP_EOFCHK, r); return r; }
         if (num(v.t) || v.t->k == K::Pointer || v.t->k == K::Error || v.t->k == K::Func || v.t->k == K::Native || v.t->k == K::Foreign) return v.r;
-        fail(e->pos, "조건에는 bool이나 숫자, 포인터가 와야 하는데 " + v.t->str() + "입니다");
+        fail(pos, "조건에는 bool이나 숫자, 포인터가 와야 하는데 " + v.t->str() + "입니다");
     }
 
     // ---------- C/C++ interop ----------
@@ -587,14 +838,16 @@ struct Compiler {
     };
     std::string cppType(Type* t, Pos pos) {
         switch (t->k) {
-            case K::Int: return "long long";
-            case K::Double: return "double";
+            case K::Int: return t->bits == 64 ? plainLong ? "long" : "long long" : t->str();
+            case K::ULong: return plainLong ? "unsigned long" : "unsigned long long";
+            case K::Enum: if (t->uns) return "int"; fail(pos, t->str() + "은(는) int(...)로 바꿔서 넘기세요");
+            case K::Double: return t->str();
             case K::Bool: return "bool";
-            case K::Char: return "char";
+            case K::Char: return t->str();
             case K::String: return "std::string";
             case K::Void: return "void";
             case K::Foreign: return t->name;
-            case K::Vector: return "std::vector<" + cppType(t->elem, pos) + ">";
+            case K::Vector: if (!t->name.empty()) fail(pos, t->str() + "은(는) C/C++로 넘길 수 없습니다"); return "std::vector<" + cppType(t->elem, pos) + ">";
             case K::Func: {
                 std::string s = "std::function<" + cppType(t->elem, pos) + "(";
                 for (size_t i = 0; i < t->fields.size(); i++) s += (i ? ", " : "") + cppType(t->fields[i], pos);
@@ -624,8 +877,16 @@ struct Compiler {
         FType ft;
         std::string err, firstErr;
         bool ok = false, cstr = false;
-        for (int attempt = 0; attempt < 2 && !ok; attempt++) {
-            cstr = attempt == 1;
+        bool anyStr = false, any64 = false;
+        for (auto& a : args) if (a.text.empty()) {
+            anyStr |= a.v.t->k == K::String;
+            any64 |= a.v.t->k == K::ULong || (a.v.t->k == K::Int && a.v.t->bits == 64);
+        }
+        // C APIs differ in const char* or std::string and in long or long long, so try the combinations.
+        for (int attempt = 0; attempt < 4 && !ok; attempt++) {
+            cstr = attempt & 1;
+            plainLong = attempt & 2;
+            if ((cstr && !anyStr) || (plainLong && !any64)) continue;
             std::string probe = subst(tmpl, [&](int i) {
                 auto& a = args[i];
                 if (!a.text.empty()) return a.text;
@@ -638,10 +899,8 @@ struct Compiler {
             if (it != probeMemo.end()) { ft = it->second; ok = true; }
             else if (ffi->probe(probe, ft, err)) { probeMemo[probe] = ft; ok = true; }
             if (attempt == 0) firstErr = err;
-            bool anyStr = false;
-            for (auto& a : args) anyStr |= a.text.empty() && a.v.t->k == K::String;
-            if (!anyStr) break;
         }
+        struct Reset { bool& b; ~Reset() { b = false; } } reset{plainLong};
         if (!ok) fail(pos, "C/C++ 식이 맞지 않습니다: " + firstErr);
         Type* rt = force ? force : foreignType(ft);
         std::string pre, post;
@@ -712,7 +971,7 @@ struct Compiler {
         }
         a.v = expr(e);
         if (a.v.t->k == K::Void) fail(e->pos, "이 식은 값이 없습니다 (void)");
-        if (a.v.t->k == K::Json || a.v.t->k == K::Null) fail(e->pos, a.v.t->str() + "은(는) C/C++로 넘길 수 없습니다");
+        if (a.v.t->k == K::Json || a.v.t->k == K::Null || a.v.t->k == K::Stream) fail(e->pos, a.v.t->str() + "은(는) C/C++로 넘길 수 없습니다");
         return a;
     }
     std::string foreignList(const std::vector<ExprP>& es, size_t from, std::vector<FArg>& args) {
@@ -741,12 +1000,19 @@ struct Compiler {
             }
             if (e->kind == Ex::Member && !e->arrow) { e = e->a[0]; continue; }
             if (e->kind == Ex::Index) { e = e->a[0]; continue; }
+            if (elementCall(e)) { e = e->a[0]->a[0]; continue; }
             return false;
         }
     }
+    // v.back(), q.front(), s.top(), v.at(i): these name an element, so they can be assigned to
+    static bool elementCall(ExprP e) {
+        if (e->kind != Ex::Call || e->a[0]->kind != Ex::Member || e->a[0]->arrow) return false;
+        const std::string& n = e->a[0]->text;
+        return (e->a.size() == 1 && (n == "back" || n == "front" || n == "top")) || (e->a.size() == 2 && n == "at");
+    }
     [[noreturn]] void constError(ExprP e) {
         ExprP r = e;
-        while (r->kind == Ex::Member || r->kind == Ex::Index) r = r->a[0];
+        while (r->kind == Ex::Member || r->kind == Ex::Index || elementCall(r)) r = r->kind == Ex::Call ? r->a[0]->a[0] : r->a[0];
         Local* l = findLocal(r->text);
         if (l && l->captured) fail(e->pos, "[=]로 캡처한 '" + r->text + "'은(는) 바꿀 수 없습니다. [&]를 쓰세요");
         fail(e->pos, "const인 '" + r->text + "'은(는) 바꿀 수 없습니다");
@@ -818,9 +1084,14 @@ struct Compiler {
             }
             case Ex::Index: {
                 Val b = expr(e->a[0]);
+                if (b.t->k == K::Struct) {
+                    Val v = tryOperator("[]", {e->a[0], e->a[1]}, {b, {}}, e->pos);
+                    if (v.t && v.ref >= 0) return refTo(v);
+                    fail(e->pos, b.t->str() + (v.t ? "의 operator[]가 참조(T&)를 반환해야 값을 넣을 수 있습니다" : "에는 operator[]가 없습니다"));
+                }
                 if (b.t->k == K::Json) {
                     Val k = expr(e->a[1]);
-                    l.k = LVal::JsonIdx; l.r = b.r; l.t = tJson; l.intKey = k.t->k == K::Int; l.idx = k.r;
+                    l.k = LVal::JsonIdx; l.r = b.r; l.t = tJson; l.intKey = integral(k.t); l.idx = k.r;
                     if (!l.intKey && k.t->k != K::String) fail(e->a[1]->pos, "json의 키는 string이나 int여야 합니다");
                     return l;
                 }
@@ -831,13 +1102,33 @@ struct Compiler {
                     emit(OP_MAPADDR, l.r, b.r, k);
                     return l;
                 }
-                int i = shared(e->a[1], tInt).r;
+                int i = shared(e->a[1], tLong).r;
                 at = e->pos;
                 if (b.t->k == K::String) { l.k = LVal::Char; l.r = b.r; l.idx = i; l.t = tChar; return l; }
-                if (b.t->k != K::Vector) fail(e->pos, b.t->str() + "에는 []를 쓸 수 없습니다");
+                if (!seq(b.t)) fail(e->pos, b.t->str() + "에는 []를 쓸 수 없습니다");
                 l.k = LVal::Mem; l.r = alloc(); l.t = b.t->elem;
                 emit(OP_VECADDR, l.r, b.r, i);
                 return l;
+            }
+            case Ex::Call: {
+                if (elementCall(e)) {
+                    ExprP o = e->a[0]->a[0];
+                    const std::string& n = e->a[0]->text;
+                    Type* t = isStream(o, "cin") ? tVoid : typeOf(o, nullptr);
+                    if (t->k == K::Vector && t->name != "priority_queue" && (seq(t) || n != "at")) {
+                        Val b = expr(o);
+                        int i = alloc();
+                        if (n == "at") mov(i, shared(e->a[1], tLong).r);
+                        else if (n == "front") { emit(OP_CONSTI, i); callNat("vector.front", {b.r}, t->elem); }
+                        else { callNat("vector.back", {b.r}, t->elem); int one = constI(1, tLong, -1).r; emit(OP_LEN, i, b.r, 0, offsetof(Vec, len)); emit(OP_SUBI, i, i, one); }
+                        l.k = LVal::Mem; l.r = alloc(); l.t = t->elem;
+                        emit(OP_VECADDR, l.r, b.r, i);
+                        return l;
+                    }
+                }
+                Val v = expr(e);
+                if (v.ref < 0) fail(e->pos, "값을 넣을 수 없는 식입니다. 함수라면 참조(T&)를 반환해야 합니다");
+                return refTo(v);
             }
             case Ex::Unary:
                 if (e->text == "*") {
@@ -852,7 +1143,15 @@ struct Compiler {
             default: fail(e->pos, "값을 넣을 수 없는 식입니다");
         }
     }
+    static LVal refTo(Val v) {
+        LVal l;
+        l.k = v.t->k == K::Struct ? LVal::Deref : LVal::Mem;
+        l.r = l.k == LVal::Mem ? v.ref : v.r;
+        l.t = v.t;
+        return l;
+    }
     int addressOf(const LVal& l, Pos pos) {
+        if (l.k == LVal::Deref) { int r = alloc(); emit(OP_BOX, r, l.r); return r; }  // a new cell pointing at the same object
         if (l.k == LVal::Mem) return l.r;
         if (l.k != LVal::Reg) fail(pos, "이 값은 참조로 넘길 수 없습니다");
         int r = alloc();
@@ -889,9 +1188,9 @@ struct Compiler {
     }
     // watch and --rewind support
     void changed(ExprP e) {
-        while (e->kind == Ex::Member || e->kind == Ex::Index) {
+        while (e->kind == Ex::Member || e->kind == Ex::Index || elementCall(e)) {
             if (e->kind == Ex::Member && e->arrow) return;
-            e = e->a[0];
+            e = e->kind == Ex::Call ? e->a[0]->a[0] : e->a[0];
         }
         if (e->kind != Ex::Name) return;
         if (Local* l = findLocal(e->text)) { note(*l); return; }
@@ -948,28 +1247,67 @@ struct Compiler {
         at = save;
         return v;
     }
+    // The type of an integer literal is the first of int, long long, unsigned long long that holds it.
+    std::pair<Type*, int64_t> literal(ExprP e) {
+        std::string d = e->text;
+        bool uns = false, lng = false;
+        while (!d.empty() && (d.back() == 'l' || d.back() == 'u')) { (d.back() == 'u' ? uns : lng) = true; d.pop_back(); }
+        int base = d.size() > 1 && d[0] == '0' ? tolower(d[1]) == 'x' ? 16 : tolower(d[1]) == 'b' ? 2 : 8 : 10;
+        const char* p = d.c_str() + (base == 16 || base == 2 ? 2 : 0);
+        char* end;
+        errno = 0;
+        uint64_t v = strtoull(p, &end, base);
+        if (*end || !*p) fail(e->pos, base == 8 ? "0으로 시작하는 정수는 8진수입니다. 8과 9는 쓸 수 없습니다" : "잘못된 정수입니다");
+        if (errno == ERANGE || (base == 10 && !uns && v > INT64_MAX)) fail(e->pos, "정수가 너무 큽니다");
+        if (!lng) {
+            if (!uns && v <= INT32_MAX) return {tInt, (int64_t)v};
+            if ((uns || base != 10) && v <= UINT32_MAX) return {tUInt, (int64_t)v};
+        }
+        return {uns || v > INT64_MAX ? tULong : tLong, (int64_t)v};
+    }
+    ExprP done(Val v, Pos pos) {
+        auto e = std::make_shared<Expr>();
+        e->kind = Ex::Done; e->pos = pos; e->reg = v.r; e->vtype = v.t; e->owned = v.owned;
+        return e;
+    }
     Val expr2(ExprP e, Type* want, int dst) {
         switch (e->kind) {
+            case Ex::Done: return {(Type*)e->vtype, e->reg, e->owned};
             case Ex::Int: {
-                errno = 0;
-                bool hex = e->text.size() > 1 && (e->text[1] == 'x' || e->text[1] == 'X');
-                int64_t v = hex ? (int64_t)strtoull(e->text.c_str(), nullptr, 16) : strtoll(e->text.c_str(), nullptr, 10);
-                if (errno == ERANGE) fail(e->pos, "정수가 너무 큽니다");
-                if (want && want->k == K::Double) { int r = dstOr(dst); Slot s = SD((double)v); emit(OP_CONSTI, r, 0, 0, s.i); return {tDouble, r, true}; }
-                return constI(v, tInt, dst);
+                auto [t, v] = literal(e);
+                if (want && want->k == K::Double) {
+                    Slot s = SD(t->k == K::ULong ? (double)(uint64_t)v : (double)v);
+                    if (want->bits == 32) s.d = (float)s.d;
+                    int r = dstOr(dst);
+                    emit(OP_CONSTI, r, 0, 0, s.i);
+                    return {want, r, true};
+                }
+                return constI(v, t, dst);
             }
-            case Ex::Float: { int r = dstOr(dst); Slot s = SD(strtod(e->text.c_str(), nullptr)); emit(OP_CONSTI, r, 0, 0, s.i); return {tDouble, r, true}; }
+            case Ex::Float: {
+                bool f = e->text.back() == 'f' || (want && want->k == K::Double && want->bits == 32);
+                Slot s = SD(strtod(e->text.c_str(), nullptr));
+                if (f) s.d = (float)s.d;
+                int r = dstOr(dst);
+                emit(OP_CONSTI, r, 0, 0, s.i);
+                return {f ? tFloat : tDouble, r, true};
+            }
             case Ex::Char: return constI((int8_t)e->text[0], tChar, dst);
             case Ex::Bool: return constI(e->text == "true", tBool, dst);
             case Ex::Null: return constI(0, tNull, dst);
             case Ex::Str: { int r = dstOr(dst); emit(OP_CONSTS, r, 0, 0, str(e->text)); return {tString, r, true}; }
             case Ex::Fmt: fail(e->pos, "서식(:.2)은 cout << 안에서만 쓸 수 있습니다");
-            case Ex::Name: return name(e);
+            case Ex::Name: return name(e, want);
             case Ex::Member: return member(e);
             case Ex::Index: {
                 Val b = expr(e->a[0]);
-                if (b.t->k == K::Vector) {
-                    int i = shared(e->a[1], tInt).r, r = dstOr(dst);
+                if (b.t->k == K::Struct) {
+                    Val v = tryOperator("[]", {e->a[0], e->a[1]}, {b, {}}, e->pos);
+                    if (!v.t) fail(e->pos, b.t->str() + "에는 operator[]가 없습니다");
+                    return v;
+                }
+                if (seq(b.t)) {
+                    int i = shared(e->a[1], tLong).r, r = dstOr(dst);
                     at = e->pos;
                     emit(OP_VECGET, r, b.r, i);
                     return {b.t->elem, r, false};
@@ -986,7 +1324,13 @@ struct Compiler {
             case Ex::Postfix: {
                 if (constRoot(e->a[0])) constError(e->a[0]);
                 LVal l = lval(e->a[0]);
-                if (!num(l.t) || l.t->k == K::Bool) fail(e->pos, e->text + "는 숫자에만 쓸 수 있습니다");
+                if (l.t->k == K::Struct) {
+                    Val old = own(loadL(l));
+                    if (!tryOperator(e->text, {e->a[0]}, {loadL(l)}, e->pos).t) fail(e->pos, l.t->str() + "에는 operator" + e->text + "가 없습니다");
+                    changed(e->a[0]);
+                    return old;
+                }
+                if (!num(l.t) || l.t->k == K::Bool || l.t->k == K::Enum) fail(e->pos, e->text + "는 숫자에만 쓸 수 있습니다");
                 Val v = loadL(l);
                 int old = alloc();
                 mov(old, v.r);
@@ -1005,7 +1349,7 @@ struct Compiler {
                 // Type of the other arm decides int/double and nullptr cases, so look at it first.
                 Type* u = typeOf(e->a[2], want);
                 if (t != u) {
-                    if (num(t) && num(u)) t = t->k == K::Double || u->k == K::Double ? tDouble : tInt;
+                    if (num(t) && num(u)) t = common(t, u);
                     else if (nullA) t = u;
                 }
                 if (t->k == K::Void && u->k == K::Void) {
@@ -1049,17 +1393,19 @@ struct Compiler {
         return t;
     }
     void bump(const LVal& l, Val v, int d) {
-        if (l.k == LVal::Reg && l.t->k == K::Int) { emit(OP_INC, l.r, 0, 0, d); return; }
+        int w = l.t->wrap();
+        if (l.k == LVal::Reg && l.t->k != K::Double && (!w || w == -32)) { emit(w ? OP_INCW : OP_INC, l.r, 0, 0, d); return; }
         int c = alloc(), r = alloc();
         Slot s;
         if (l.t->k == K::Double) s.d = d; else s.i = d;
         emit(OP_CONSTI, c, 0, 0, s.i);
         emit(l.t->k == K::Double ? OP_ADDF : OP_ADDI, r, v.r, c);
-        if (l.t->k == K::Char) emit(OP_TRUNC8, r, r);
+        if (w) emit(OP_WRAP, r, r, 0, w);
+        if (l.t->k == K::Double && l.t->bits == 32) emit(OP_F32, r, r);
         storeL(l, r);
     }
 
-    Val name(ExprP e) {
+    Val name(ExprP e, Type* want = nullptr) {
         const std::string& n = e->text;
         if (n == "this") {
             int r = selfReg();
@@ -1079,23 +1425,57 @@ struct Compiler {
         Sym* s = lookup(n, F->m, e->pos);
         if (s && s->g) return loadL(lval(e));
         if (s && s->f) {
-            if (s->f->index < 0) fail(e->pos, "내장 함수는 값으로 쓸 수 없습니다. 람다로 감싸세요");
-            std::vector<bool> refs;
-            for (char c : s->f->ref) refs.push_back(c == '&');
+            FuncSym* f = s->f;
+            auto typeOfF = [&](FuncSym* f) {
+                std::vector<bool> refs;
+                for (char c : f->ref) refs.push_back(c == '&');
+                return func(f->ret, f->params, refs);
+            };
+            if (f->next) {
+                while (f && (!want || typeOfF(f) != want)) f = f->next;
+                if (!f) fail(e->pos, "'" + n + "'은(는) 여러 개라서 어느 것인지 알 수 없습니다. 람다로 감싸세요");
+            }
+            if (f->index < 0) fail(e->pos, "내장 함수는 값으로 쓸 수 없습니다. 람다로 감싸세요");
+            if (f->retRef) fail(e->pos, "참조를 반환하는 함수는 값으로 쓸 수 없습니다. 람다로 감싸세요");
             int r = alloc();
-            emit(OP_CLOSURE, r, 0, 0, s->f->index);
-            return {func(s->f->ret, s->f->params, refs), r, true};
+            emit(OP_CLOSURE, r, 0, 0, f->index);
+            return {typeOfF(f), r, true};
         }
+        if (s && s->isVal) return constI(s->val, s->en, -1);
         if (s) fail(e->pos, "'" + n + "'은(는) 타입입니다. 값이 필요합니다");
-        if (n == "string::npos" || n == "std::string::npos") return constI(-1, tInt, -1);
-        if (n == "INT_MAX" || n == "LLONG_MAX") return constI(INT64_MAX, tInt, -1);
-        if (n == "INT_MIN" || n == "LLONG_MIN") return constI(INT64_MIN, tInt, -1);
+        if (n == "string::npos" || n == "std::string::npos") return constI(-1, tLong, -1);
+        const std::map<std::string, std::pair<Type*, int64_t>> limits = {
+            {"INT_MAX", {tInt, INT32_MAX}}, {"INT_MIN", {tInt, INT32_MIN}}, {"UINT_MAX", {tUInt, UINT32_MAX}},
+            {"LLONG_MAX", {tLong, INT64_MAX}}, {"LLONG_MIN", {tLong, INT64_MIN}}, {"LONG_MAX", {tLong, INT64_MAX}}, {"LONG_MIN", {tLong, INT64_MIN}},
+            {"INT64_MAX", {tLong, INT64_MAX}}, {"INT64_MIN", {tLong, INT64_MIN}}, {"INT32_MAX", {tInt, INT32_MAX}}, {"INT32_MIN", {tInt, INT32_MIN}},
+            {"ULLONG_MAX", {tULong, -1}}, {"UINT64_MAX", {tULong, -1}}, {"SIZE_MAX", {tULong, -1}}, {"SHRT_MAX", {tInt, INT16_MAX}}, {"SHRT_MIN", {tInt, INT16_MIN}}, {"CHAR_BIT", {tInt, 8}}};
+        if (auto it = limits.find(n); it != limits.end()) return constI(it->second.second, it->second.first, -1);
+        if (n == "M_PI") { Slot s = SD(M_PI); return constI(s.i, tDouble, -1); }
+        if (plain(n) == "cout" || plain(n) == "cerr") return constI(plain(n) == "cerr" ? 2 : 1, tOStream, -1);
+        if (plain(n) == "cin" && want == tIStream) return constI(0, tIStream, -1);
         if (n == "cin") { int r = alloc(); emit(OP_EOFCHK, r); return {tBool, r, true}; }
         if (F->m->foreign) return foreign(n, {}, e->pos);
         unknownName(e);
     }
+    // *s.begin(), m.rbegin()->first: the one thing iterators are handy for that has no other name
+    bool edge(ExprP e, Val& out) {
+        if (e->kind != Ex::Call || e->a.size() != 1 || e->a[0]->kind != Ex::Member) return false;
+        const std::string& n = e->a[0]->text;
+        if (n != "begin" && n != "rbegin") return false;
+        Val b = expr(e->a[0]->a[0]);
+        Type* t = b.t;
+        at = e->pos;
+        if (seq(t)) { out = callNat(n == "begin" ? "vector.front" : "vector.back", {b.r}, t->elem); out.owned = false; return true; }
+        if ((t->k != K::Set && t->k != K::Map) || (t->hash && n == "rbegin")) return false;
+        Type* p = t->k == K::Map ? pairOf(t->key, t->elem) : t->key;
+        out = callNat(n == "begin" ? "map.first" : "map.last", {b.r, constI(p->id, tInt, -1).r}, p);
+        return true;
+    }
     Val member(ExprP e) {
-        Val b = expr(e->a[0]);
+        Val b;
+        if (e->arrow && edge(e->a[0], b)) { auto x = std::make_shared<Expr>(*e); x->arrow = false; x->a = {done(b, e->pos)}; return member(x); }
+        b = expr(e->a[0]);
+        if (b.t->k == K::Bool && e->text == "second" && e->a[0]->kind == Ex::Call && e->a[0]->a[0]->kind == Ex::Member && e->a[0]->a[0]->text == "insert") return b;  // s.insert(x).second
         at = e->pos;
         if (b.t->k == K::Foreign) return foreign("$0" + std::string(b.t->name.back() == '*' ? "->" : ".") + e->text, {{b}}, e->pos);
         checkArrow(e, b.t);
@@ -1126,14 +1506,35 @@ struct Compiler {
         if (o == "++" || o == "--") {
             if (constRoot(e->a[0])) constError(e->a[0]);
             LVal l = lval(e->a[0]);
-            if (!num(l.t) || l.t->k == K::Bool) fail(e->pos, o + "는 숫자에만 쓸 수 있습니다");
+            if (l.t->k == K::Struct) {
+                Val v = tryOperator(o, {e->a[0]}, {loadL(l)}, e->pos);
+                if (!v.t) fail(e->pos, l.t->str() + "에는 operator" + o + "가 없습니다");
+                changed(e->a[0]);
+                return v;
+            }
+            if (!num(l.t) || l.t->k == K::Bool || l.t->k == K::Enum) fail(e->pos, o + "는 숫자에만 쓸 수 있습니다");
             bump(l, loadL(l), o == "++" ? 1 : -1);
             changed(e->a[0]);
             return loadL(l);
         }
         if (o == "&") fail(e->pos, "주소 연산자 &는 없습니다. 참조(T&)나 new를 쓰세요");
-        if (o == "*") return loadL(lval(e));
-        if (o == "!") { int c = cond(e->a[0]), r = dstOr(dst); emit(OP_NOT, r, c); return {tBool, r, true}; }
+        if (o == "*") {
+            Val v;
+            if (edge(e->a[0], v)) return v;
+            v = expr(e->a[0]);
+            if (v.t->k == K::Struct) if (Val u = tryOperator(o, {e->a[0]}, {v}, e->pos); u.t) return u;
+            if (v.t->k != K::Pointer) fail(e->pos, "*는 포인터에만 쓸 수 있습니다");
+            at = e->pos;
+            emit(OP_NULLCHK, v.r);
+            return {v.t->elem, v.r, false};
+        }
+        if (o == "!") {
+            Val v = expr(e->a[0], tBool);
+            if (v.t->k == K::Struct) if (Val u = tryOperator(o, {e->a[0]}, {v}, e->pos); u.t) return u;
+            int c = truth(v, e->pos), r = dstOr(dst);
+            emit(OP_NOT, r, c);
+            return {tBool, r, true};
+        }
         if (o == "<-") {
             Val c = expr(e->a[0]);
             if (c.t->k != K::Channel) fail(e->pos, "<-는 channel에만 쓸 수 있습니다");
@@ -1145,16 +1546,20 @@ struct Compiler {
         Val v = expr(e->a[0]);
         if (v.t->k == K::Json) v = convert(v, tDouble, e->pos);
         if (v.t->k == K::Foreign) return foreign(o + "$0", {{v}}, e->pos);
+        if (v.t->k == K::Struct || v.t->k == K::Enum) if (Val u = tryOperator(o, {e->a[0]}, {v}, e->pos); u.t) return u;
         if (!num(v.t)) fail(e->pos, v.t->str() + "에는 " + o + "를 쓸 수 없습니다");
-        if (o == "+") return {v.t->k == K::Double ? tDouble : tInt, v.r, v.owned};
+        Type* t = promote(v.t);
+        if (o == "+") return {t, v.r, v.owned};
         int r = dstOr(dst);
         if (o == "~") {
             if (!integral(v.t)) fail(e->pos, "~는 정수에만 쓸 수 있습니다");
             emit(OP_INVI, r, v.r);
-            return {tInt, r, true};
+            if (t->wrap() > 0) emit(OP_WRAP, r, r, 0, t->wrap());
+            return {t, r, true};
         }
-        emit(v.t->k == K::Double ? OP_NEGF : OP_NEGI, r, v.r);
-        return {v.t->k == K::Double ? tDouble : tInt, r, true};
+        emit(t->k == K::Double ? OP_NEGF : OP_NEGI, r, v.r);
+        if (t->wrap()) emit(OP_WRAP, r, r, 0, t->wrap());
+        return {t, r, true};
     }
 
     Val arith(const std::string& o, Val a, Val b, Pos pos, int dst) {
@@ -1179,26 +1584,35 @@ struct Compiler {
             return {tString, r, true};
         }
         if (num(a.t) && num(b.t)) {
-            bool d = a.t->k == K::Double || b.t->k == K::Double;
-            if (d) { a = convert(a, tDouble, pos); b = convert(b, tDouble, pos); }
-            int r = dstOr(dst);
+            bool shift = o == "<<" || o == ">>";
+            Type* t = shift ? promote(a.t) : common(a.t, b.t);  // a shift keeps the type of its left side
+            bool d = t->k == K::Double, u = t->k == K::ULong;
+            if (shift && (d || !integral(b.t))) bad();
+            if (!shift) { a = convert(a, t, pos); b = convert(b, t, pos); }
+            int r = dstOr(dst), w = t->wrap();
             if (cmp) {
                 bool swap = o == ">" || o == ">=";
                 Op op = o == "==" ? (d ? OP_EQF : OP_EQI) : o == "!=" ? (d ? OP_NEF : OP_NEI)
-                      : o == "<" || o == ">" ? (d ? OP_LTF : OP_LTI) : (d ? OP_LEF : OP_LEI);
+                      : o == "<" || o == ">" ? (d ? OP_LTF : u ? OP_LTU : OP_LTI) : (d ? OP_LEF : u ? OP_LEU : OP_LEI);
                 emit(op, r, swap ? b.r : a.r, swap ? a.r : b.r);
                 return {tBool, r, true};
             }
             Op op = OP_NOP;
-            if (o == "+") op = d ? OP_ADDF : OP_ADDI;
-            else if (o == "-") op = d ? OP_SUBF : OP_SUBI;
-            else if (o == "*") op = d ? OP_MULF : OP_MULI;
-            else if (o == "/") op = d ? OP_DIVF : OP_DIVI;
-            else if (!d) op = o == "%" ? OP_MODI : o == "&" ? OP_ANDI : o == "|" ? OP_ORI : o == "^" ? OP_XORI
-                            : o == "<<" ? OP_SHLI : o == ">>" ? OP_SHRI : OP_NOP;
+            bool cut = w;  // may the result leave the range of t?
+            if (o == "+") op = d ? OP_ADDF : w == -32 ? OP_ADDW : OP_ADDI;
+            else if (o == "-") op = d ? OP_SUBF : w == -32 ? OP_SUBW : OP_SUBI;
+            else if (o == "*") op = d ? OP_MULF : w == -32 ? OP_MULW : OP_MULI;
+            else if (o == "/") op = d ? OP_DIVF : u ? OP_DIVU : OP_DIVI;
+            else if (!d) {
+                op = o == "%" ? (u ? OP_MODU : OP_MODI) : o == "&" ? OP_ANDI : o == "|" ? OP_ORI : o == "^" ? OP_XORI
+                   : o == "<<" ? OP_SHLI : o == ">>" ? (u ? OP_SHRU : OP_SHRI) : OP_NOP;
+                cut = w && o == "<<";
+            }
             if (op == OP_NOP) bad();
             emit(op, r, a.r, b.r);
-            return {d ? tDouble : tInt, r, true};
+            if (cut && op != OP_ADDW && op != OP_SUBW && op != OP_MULW) emit(OP_WRAP, r, r, 0, w);
+            if (d && t->bits == 32) emit(OP_F32, r, r);
+            return {t, r, true};
         }
         if (cmp) {
             bool eq = o == "==" || o == "!=";
@@ -1208,9 +1622,21 @@ struct Compiler {
             if (!(a.t == b.t || (ptr && b.t->k == K::Null))) bad();
             int r = dstOr(dst);
             if (eq) {
-                if (ptr) emit(o == "==" ? OP_EQI : OP_NEI, r, a.r, b.r);
+                if (ptr || a.t->k == K::Enum) emit(o == "==" ? OP_EQI : OP_NEI, r, a.r, b.r);
                 else if (a.t->k == K::Json) { Val v = callNat("json.eq", {a.r, b.r}, tBool); if (o == "==") return v; emit(OP_NOT, r, v.r); }
                 else { emit(OP_EQ, r, a.r, b.r, a.t->id); if (o == "!=") emit(OP_NOT, r, r); }
+                return {tBool, r, true};
+            }
+            if (a.t->k == K::Enum) {
+                bool sw = o == ">" || o == ">=";
+                emit(o == "<" || o == ">" ? OP_LTI : OP_LEI, r, sw ? b.r : a.r, sw ? a.r : b.r);
+                return {tBool, r, true};
+            }
+            if (sortable(a.t) && a.t->isObj() && a.t->k != K::String && !(a.t->k == K::Struct && hasLess(a.t))) {  // pair, vector: element by element
+                bool sw = o == ">" || o == "<=";
+                Val v = callNat("less", {sw ? b.r : a.r, sw ? a.r : b.r, constI(a.t->id, tInt, -1).r}, tBool);
+                if (o == "<" || o == ">") return v;
+                emit(OP_NOT, r, v.r);
                 return {tBool, r, true};
             }
             if (a.t->k == K::String) {
@@ -1230,7 +1656,14 @@ struct Compiler {
             ExprP root = e;
             while (root->kind == Ex::Binary && root->text == o) root = root->a[0];
             if (o == "<<" && (isStream(root, "cout") || isStream(root, "cerr"))) { print(e, isStream(root, "cerr") ? 2 : 1); return {tVoid, -1, true}; }
-            if (o == ">>" && isStream(root, "cin")) { read(e); int r = alloc(); emit(OP_EOFCHK, r); return {tBool, r, true}; }
+            Local* l = root->kind == Ex::Name ? findLocal(root->text) : nullptr;
+            if (o == "<<" && l && l->t == tOStream) {
+                int r = alloc();
+                mov(r, name(root).r);
+                print(e, -r - 1);
+                return {tOStream, r, true};
+            }
+            if (o == ">>" && (isStream(root, "cin") || (l && l->t == tIStream))) { read(e); int r = alloc(); emit(OP_EOFCHK, r); return {tBool, r, true}; }
         }
         if (o == "&&" || o == "||") {
             int r = alloc();
@@ -1254,7 +1687,7 @@ struct Compiler {
             if (!num(c.t) || !num(v.t)) fail(e->pos, "<-는 channel에만 쓸 수 있습니다");
             int n = alloc();
             emit(v.t->k == K::Double ? OP_NEGF : OP_NEGI, n, v.r);
-            return arith("<", c, {v.t->k == K::Double ? tDouble : tInt, n, true}, e->pos, dst);
+            return arith("<", c, {promote(v.t), n, true}, e->pos, dst);
         }
         Val a = expr(e->a[0]);
         // Foreign operands keep literals and references as written.
@@ -1263,8 +1696,20 @@ struct Compiler {
             as.push_back(foreignArg(e->a[1]));
             return foreign("($0 " + o + " $1)", as, e->pos);
         }
-        Val b = expr(e->a[1], a.t->k == K::Double ? tDouble : nullptr);
+        Val b = expr(e->a[1], a.t->k == K::Double ? a.t->bits == 32 ? nullptr : tDouble : nullptr);
+        if (Val v = userBinary(o, e->a[0], e->a[1], a, b, e->pos); v.t) return v;
         return arith(o, a, b, e->pos, dst);
+    }
+    static bool custom(Type* t) { return t->k == K::Struct || t->k == K::Enum; }
+    Val userBinary(const std::string& o, ExprP ea, ExprP eb, Val a, Val b, Pos pos) {
+        if (!a.t || !b.t || (!custom(a.t) && !custom(b.t))) return {};
+        if (Val v = tryOperator(o, {ea, eb}, {a, b}, pos); v.t) return v;
+        auto flip = [&](Val v) { int r = alloc(); emit(OP_NOT, r, v.r); return Val{tBool, r, true}; };
+        if (o == "!=") if (Val v = tryOperator("==", {ea, eb}, {a, b}, pos); v.t) return flip(v);
+        // One operator< is enough for all four comparisons.
+        if (o == ">" || o == "<=") if (Val v = tryOperator("<", {eb, ea}, {b, a}, pos); v.t) return o == ">" ? v : flip(v);
+        if (o == ">=") if (Val v = tryOperator("<", {ea, eb}, {a, b}, pos); v.t) return flip(v);
+        return {};
     }
     void boolInto(ExprP e, int r) {
         Val v = expr(e, tBool);
@@ -1277,6 +1722,25 @@ struct Compiler {
         emit(OP_NOT, r, c);
         emit(OP_NOT, r, r);
     }
+    // fixed, setprecision(2), setw(8) ... numbers match enum Manip in vm.cpp
+    bool manipulator(ExprP x, int stream) {
+        static const std::map<std::string, int> plainOnes = {{"defaultfloat", 0}, {"fixed", 1}, {"scientific", 2}, {"left", 6}, {"right", 7}, {"dec", 8}, {"hex", 9}, {"oct", 10},
+            {"boolalpha", 11}, {"noboolalpha", 12}, {"flush", 13}};
+        static const std::map<std::string, int> withArg = {{"setprecision", 3}, {"setw", 4}, {"setfill", 5}};
+        bool call = x->kind == Ex::Call && x->a[0]->kind == Ex::Name && x->a.size() == 2;
+        if (!call && x->kind != Ex::Name) return false;
+        std::string n = call ? x->a[0]->text : x->text;
+        if (n.rfind("std::", 0) == 0) n = n.substr(5);
+        auto& table = call ? withArg : plainOnes;
+        auto it = table.find(n);
+        if (it == table.end() || findLocal(n) || lookup(n, F->m, x->pos)) return false;
+        manip(stream, it->second, call ? shared(x->a[1], n == "setfill" ? tChar : tInt).r : constI(0, tInt, -1).r);
+        return true;
+    }
+    void manip(int stream, int which, int value) {
+        callNat("ostream.manip", {stream < 0 ? -stream - 1 : constI(stream, tInt, -1).r, constI(which, tInt, -1).r, value}, tVoid);
+    }
+    // stream: 1 cout, 2 cerr, below 0 the register -stream - 1 holding one of them
     void print(ExprP e, int stream) {
         if (e->kind == Ex::Name) return;
         print(e->a[0], stream);
@@ -1292,7 +1756,13 @@ struct Compiler {
         }
         if (isStream(x, "endl")) { emit(OP_ENDL, 0, stream); return; }
         int save = F->top;
+        if (fmt < 0 && manipulator(x, stream)) { F->top = save; return; }
         Val v = expr(x);
+        if (v.t == tOStream) fail(x->pos, "출력 식을 다시 출력할 수 없습니다. << 로 이어서 쓰세요");
+        if (custom(v.t) && fmt < 0) {
+            Val out = stream < 0 ? Val{tOStream, -stream - 1, true} : constI(stream, tOStream, -1);
+            if (tryOperator("<<", {done(out, x->pos), x}, {out, v}, x->pos).t) { F->top = save; return; }
+        }
         if (v.t->k == K::Void) fail(x->pos, "값이 없는 식(void)은 출력할 수 없습니다");
         if (v.t->k == K::Foreign) v = foreign("ddak_str($0)", {{v}}, x->pos);
         if (fmt >= 0 && P->strs[fmt].find('.') != std::string::npos) {
@@ -1313,6 +1783,13 @@ struct Compiler {
         if (constRoot(x)) constError(x);
         LVal l = lval(x);
         at = x->pos;
+        if (custom(l.t)) {
+            Val in = constI(0, tIStream, -1);
+            if (!tryOperator(">>", {done(in, x->pos), x}, {in, loadL(l)}, x->pos).t) fail(x->pos, l.t->str() + "을(를) cin으로 읽으려면 istream& operator>>(istream& is, " + l.t->str() + "& x)를 만드세요");
+            changed(x);
+            F->top = save;
+            return;
+        }
         if (!num(l.t) && l.t->k != K::String && l.t->k != K::Vector) fail(x->pos, l.t->str() + "은(는) cin으로 읽을 수 없습니다");
         if (l.k == LVal::Reg || l.k == LVal::Mem) emit(OP_READ, addressOf(l, x->pos), -1, 0, l.t->id);
         else {
@@ -1350,6 +1827,10 @@ struct Compiler {
         LVal lv = lval(l);
         Val a = loadL(lv);
         at = e->pos;
+        if (custom(lv.t) || custom(b.t)) {
+            if (Val v = tryOperator(e->text, {l, r}, {a, b}, e->pos); v.t) { changed(l); return {lv.t, a.r, false}; }
+            if (Val v = userBinary(o, l, r, a, b, e->pos); v.t) { v = own(convert(v, lv.t, e->pos)); storeL(lv, v.r); changed(l); return {lv.t, v.r, false}; }
+        }
         if (lv.t->k == K::String && o == "+") {
             if (b.t->k == K::Json) b = convert(b, tString, r->pos);
             if (b.t->k == K::Char) emit(OP_APPEND, a.r, b.r, 0, 1);
@@ -1376,12 +1857,32 @@ struct Compiler {
 
     // ---------- construction ----------
     Val init(ExprP e, Type* want, int dst) {
+        if (e->type && (e->type->name == "greater" || e->type->name == "less" || e->type->name == "std::greater" || e->type->name == "std::less")) {  // sort(v, greater<int>())
+            if (!e->a.empty()) fail(e->pos, "greater<T>() 형태로 쓰세요");
+            auto l = std::make_shared<Expr>(), x = std::make_shared<Expr>();
+            auto ty = std::make_shared<TypeNode>();
+            ty->pos = e->pos;
+            ty->name = "auto";
+            if (!e->type->args.empty()) ty = e->type->args[0];
+            else if (!want) fail(e->pos, "greater<T>() 처럼 타입을 쓰세요");
+            l->kind = Ex::Lambda; l->pos = e->pos;
+            l->params = {{ty, "a", e->pos, nullptr}, {ty, "b", e->pos, nullptr}};
+            x->kind = Ex::Binary; x->pos = e->pos; x->text = e->type->name.find("greater") != std::string::npos ? ">" : "<";
+            x->a = {nameExpr("a", e->pos), nameExpr("b", e->pos)};
+            l->body = std::make_shared<Stmt>();
+            l->body->kind = St::Block; l->body->pos = e->pos;
+            auto r = std::make_shared<Stmt>();
+            r->kind = St::Return; r->pos = e->pos; r->expr = x;
+            l->body->body.push_back(r);
+            return lambda(l, want);
+        }
         Type* t = e->type ? (e->type->name == "auto" ? want : resolve(e->type.get(), F->m)) : want;
         if (!t) fail(e->pos, "{...}의 타입을 알 수 없습니다. 타입 이름을 앞에 쓰세요");
         if (e->type && !e->braces) return construct(t, e->a, e->pos, dst);
         return braces(t, e->a, e->pos, dst);
     }
-    Val braces(Type* t, const std::vector<ExprP>& a, Pos pos, int dst) {
+    Val braces(Type* t, std::vector<ExprP> a, Pos pos, int dst) {
+        if (t->k == K::Struct) if (Val v = structNew(t, a, pos); v.t) return v;
         int save = F->top;
         if (t->k == K::Struct) {
             if (a.size() > t->fields.size()) fail(pos, t->name + "의 멤버는 " + std::to_string(t->fields.size()) + "개인데 값이 " + std::to_string(a.size()) + "개입니다");
@@ -1400,7 +1901,19 @@ struct Compiler {
             F->top = save;
             int r = dstOr(dst);
             emit(OP_NEWVEC, r, base, (int)a.size(), t->id);
+            if (t->name == "priority_queue") callNat("pq.make", {r}, tVoid);
             return {t, r, true};
+        }
+        if (t->k == K::Set) {
+            int m = alloc();
+            emit(OP_DEFAULT, m, 0, 0, t->id);
+            for (auto& x : a) {
+                int k = alloc();
+                into(x, t->key, k);
+                callNat("set.insert", {m, k}, tBool);
+                F->top = m + 1;
+            }
+            return {t, m, true};
         }
         if (t->k == K::Map) {
             int m = alloc();
@@ -1428,8 +1941,69 @@ struct Compiler {
             }
             return {t, j, true};
         }
-        if (a.size() == 1 && t->k != K::Foreign && t->k != K::Error) return own(convert(expr(a[0], t), t, pos), dst);
+        if (a.size() == 1 && t->k != K::Foreign && t->k != K::Error && t->k != K::Enum) return own(convert(expr(a[0], t), t, pos), dst);
         return construct(t, a, pos, dst);
+    }
+    FuncSym* defaultCtor(StructSym* s) { for (auto* c = s->ctors; c; c = c->next) if (!c->required()) return c; return nullptr; }
+    void needDefault(Type* t, Pos pos) {
+        if (t->k != K::Struct || !structOf.count(t) || !structOf[t]->ctors || defaultCtor(structOf[t])) return;
+        fail(pos, t->name + "에는 기본 생성자가 없습니다. 인자를 넘기세요: " + signatureText(structOf[t]->ctors));
+    }
+    std::string signatureText(FuncSym* f) {
+        std::string s = f->d->name + "(";
+        for (size_t i = 0; i < f->params.size(); i++) s += (i ? ", " : "") + f->params[i]->str() + (f->ref[i] == '&' ? "&" : "");
+        return s + ")";
+    }
+    // Copies and constructors; no type back means a plain aggregate.
+    Val structNew(Type* t, std::vector<ExprP>& a, Pos pos) {
+        auto* s = structOf.count(t) ? structOf[t] : nullptr;
+        if (a.size() == 1 && !untyped(a[0])) {
+            bool byRef = false;
+            for (auto* c = s ? s->ctors : nullptr; c; c = c->next) byRef |= !c->ref.empty() && c->ref[0] == '&';
+            if (!byRef) {
+                Val v = expr(a[0], s && s->ctors ? nullptr : t->fields.empty() ? nullptr : t->fields[0]);
+                if (v.t == t) return own(v);
+                if (v.t->k == K::Void) fail(a[0]->pos, "이 식은 값이 없습니다 (void)");
+                a[0] = done(v, a[0]->pos);
+            }
+        }
+        if (!s || !s->ctors) return {};
+        if (a.empty()) needDefault(t, pos);
+        return construct1(t, choose(s->ctors, a, pos), a, pos);
+    }
+    Val construct1(Type* t, FuncSym* ctor, const std::vector<ExprP>& a, Pos pos) {
+        int r = alloc();
+        at = pos;
+        emit(OP_NEWSTRUCT, r, 0, 0, t->id);
+        callOne(ctor, a, pos, r, true);
+        F->top = r + 1;
+        return {t, r, true};
+    }
+    // struct with operator()(a, b) used where a function is expected
+    Val functor(Val v, Type* to, Pos pos) {
+        int r = alloc();
+        mov(r, own(v).r);
+        F->locals.push_back({"#f", v.t, r});
+        auto l = std::make_shared<Expr>(), c = std::make_shared<Expr>();
+        l->kind = Ex::Lambda; l->pos = pos; l->capture = '=';
+        c->kind = Ex::Call; c->pos = pos;
+        c->a = {nameExpr("#f", pos)};
+        for (size_t i = 0; i < to->fields.size(); i++) {
+            auto ty = std::make_shared<TypeNode>();
+            ty->pos = pos;
+            ty->name = "auto";
+            std::string n = "#" + std::to_string(i);
+            l->params.push_back({ty, n, pos, nullptr});
+            c->a.push_back(nameExpr(n, pos));
+        }
+        l->body = std::make_shared<Stmt>();
+        l->body->kind = St::Block; l->body->pos = pos;
+        auto st = std::make_shared<Stmt>();
+        st->kind = to->elem->k == K::Void ? St::Expr : St::Return; st->pos = pos; st->expr = c;
+        l->body->body.push_back(st);
+        Val f = lambda(l, to);
+        F->locals.pop_back();
+        return f;
     }
     // T(args) and `T name(args)`
     Val construct(Type* t, const std::vector<ExprP>& a, Pos pos, int dst) {
@@ -1447,12 +2021,31 @@ struct Compiler {
             mov(r, own(convert(m, tString, a[0]->pos), r).r);
             return {tError, r, true};
         }
-        if (a.empty()) { int r = dstOr(dst); emit(OP_DEFAULT, r, 0, 0, t->id); return {t, r, true}; }
+        if (a.empty()) { needDefault(t, pos); int r = dstOr(dst); emit(OP_DEFAULT, r, 0, 0, t->id); return {t, r, true}; }
+        if (a.size() == 1 && (t->k == K::Enum || (num(t) && !untyped(a[0]) && typeOf(a[0], nullptr)->k == K::Enum))) {  // explicit conversion
+            Val v = expr(a[0]);
+            if (v.t == t) return v;
+            if (v.t->k == K::Enum) v.t = tInt;
+            if (!num(v.t)) mismatch(v.t, t, pos);
+            if (t->k != K::Enum) return convert(v, t, pos, dst);
+            v = convert(v, tInt, pos, dst);
+            v.t = t;
+            return v;
+        }
+        if (Val v = fromRange(t, a, pos); v.t) return v;
+        if (t->k == K::Set || (t->k == K::Vector && !seq(t))) {
+            Type* u = a.size() == 1 && !untyped(a[0]) ? typeOf(a[0], nullptr) : nullptr;
+            if (u && u == t) return own(expr(a[0]), dst);
+            if (u && u == t->cmpT) { int r = dstOr(dst); emit(OP_DEFAULT, r, 0, 0, t->id); return {t, r, true}; }  // the comparison object carries no state
+            fail(pos, t->str() + "을(를) 이렇게 만들 수 없습니다. {값, ...} 또는 (v.begin(), v.end()) 를 쓰세요");
+        }
         if (t->k == K::Vector) {
             Val n = expr(a[0]);
             if (n.t == t && a.size() == 1) return own(n, dst);
+            if (!num(n.t)) fail(a[0]->pos, n.t->str() + "에서 " + t->str() + "을(를) 만들 수 없습니다. " + t->str() + "(v.begin(), v.end()) 를 쓰세요");
             if (a.size() > 2) fail(pos, "vector<T>(크기) 또는 vector<T>(크기, 값) 형태로 쓰세요");
-            int nr = convert(n, tInt, a[0]->pos).r, v = alloc(), f = alloc();
+            int nr = convert(n, tLong, a[0]->pos).r, v = alloc(), f = alloc();
+            if (a.size() == 1) needDefault(t->elem, pos);
             if (a.size() == 2) into(a[1], t->elem, f);
             else emit(OP_DEFAULT, f, 0, 0, t->elem->id);
             emit(OP_DEFAULT, v, 0, 0, t->id);
@@ -1466,10 +2059,29 @@ struct Compiler {
             emit(OP_NEWCHAN, r, n, 0, t->id);
             return {t, r, true};
         }
-        if (t->k == K::String && a.size() == 2) return callNat("string.fill", {shared(a[0], tInt).r, shared(a[1], tChar).r}, tString);
+        if (t->k == K::String && a.size() == 2) return callNat("string.fill", {shared(a[0], tLong).r, shared(a[1], tChar).r}, tString);
         if (t->k == K::Struct) return braces(t, a, pos, dst);
         if (a.size() != 1) fail(pos, t->str() + "을(를) 이렇게 만들 수 없습니다");
         return own(convert(expr(a[0], t), t, a[0]->pos), dst);
+    }
+    // set<int> s(v.begin(), v.end());
+    Val fromRange(Type* t, const std::vector<ExprP>& a, Pos pos) {
+        auto is = [&](ExprP e, const char* n) { return e->kind == Ex::Call && e->a.size() == 1 && e->a[0]->kind == Ex::Member && e->a[0]->text == n; };
+        if (a.size() != 2) return {};
+        bool back = is(a[0], "rbegin") && is(a[1], "rend");
+        if (!back && !(is(a[0], "begin") && is(a[1], "end"))) return {};
+        Val v = expr(a[0]->a[0]->a[0]);
+        Type* u = v.t;
+        if (u->k == K::Foreign) return {};
+        Type* from = u->k == K::String ? tChar : seq(u) ? u->elem : u->k == K::Set ? u->key : u->k == K::Map ? pairOf(u->key, u->elem) : nullptr;
+        Type* to = t->k == K::String ? tChar : t->k == K::Vector ? t->elem : t->k == K::Set ? t->key : t->k == K::Map ? pairOf(t->key, t->elem) : nullptr;
+        if (!from || from != to) fail(pos, u->str() + "의 원소로 " + t->str() + "을(를) 만들 수 없습니다. 원소 타입이 같아야 합니다");
+        int r = alloc();
+        emit(OP_DEFAULT, r, 0, 0, t->id);
+        at = pos;
+        callNat("collect", {r, v.r, constI(u->id, tInt, -1).r, constI(back, tBool, -1).r, constI(from->id, tInt, -1).r}, tVoid);
+        F->top = std::max(F->top, r + 1);
+        return {t, r, true};
     }
     Val nativeNew(Type* t, const std::vector<ExprP>& a, Pos pos) {
         StructSym* s = structOf[t];
@@ -1643,6 +2255,116 @@ struct Compiler {
         else into(x, t, r);
         F->top = r + 1;
     }
+    // An argument whose type depends on the parameter it goes to.
+    static bool untyped(ExprP e) { return e->kind == Ex::Lambda || (e->kind == Ex::Init && (!e->type || e->type->name == "greater" || e->type->name == "less")); }
+    FuncSym* implicitCtor(ExprP x, Type* from, Type* to) {
+        for (auto* c = structOf[to]->ctors; c; c = c->next)
+            if (!c->d->isExplicit && !c->params.empty() && c->required() <= 1 && rank(x, from, c->params[0], c->ref[0], false) >= 0) return c;
+        return nullptr;
+    }
+    // How well an argument fits a parameter: 0 exactly, then promotion, conversion, user conversion; -1 not at all. from is null for untyped ones.
+    int rank(ExprP x, Type* from, Type* to, char ref, bool user = true) {
+        if (ref == '&') {
+            bool lv = x->kind == Ex::Name || x->kind == Ex::Member || x->kind == Ex::Index || (x->kind == Ex::Unary && x->text == "*") || x->kind == Ex::Call;
+            return from == to && lv && !constRoot(x) ? 0 : -1;
+        }
+        if (!from) {
+            if (x->kind == Ex::Lambda) return to->k == K::Func && to->fields.size() == x->params.size() ? 1 : -1;
+            if (x->type) return to->k == K::Func ? 1 : -1;
+            return to->isObj() && to != tString ? 1 : to->k == K::Json ? 2 : -1;
+        }
+        if (from == to) return 0;
+        if (num(from) && num(to) && to->k != K::Enum) return (from->k == K::Double ? to == tDouble : to == promote(from)) ? 1 : 2;
+        if (from->k == K::Null) return to->k == K::Pointer || to->k == K::Func || to->k == K::Native || to->k == K::Error ? 1 : -1;
+        if (from->k == K::Native && derives(from, to)) return 1;
+        if (from->k == K::Foreign || to->k == K::Foreign) return 3;
+        if (to->k == K::Json) return from->isObj() || num(from) ? 3 : -1;
+        if (from->k == K::Json) return num(to) || to->isObj() ? 3 : -1;
+        if (user && to->k == K::Struct && structOf.count(to) && implicitCtor(x, from, to)) return 4;
+        return -1;
+    }
+    struct Cand { FuncSym* f; bool member; };  // member: the first argument is the object itself
+    // Evaluates every argument once (they come back as Done), except where a reference or an untyped argument needs the original.
+    FuncSym* choose(FuncSym* head, std::vector<ExprP>& args, Pos pos) {
+        if (!head->next) return head;
+        std::vector<Cand> cs;
+        for (auto* f = head; f; f = f->next) cs.push_back({f, false});
+        std::vector<Type*> ts;
+        for (size_t i = 0; i < args.size(); i++) {
+            auto& x = args[i];
+            bool byRef = false;
+            for (auto& c : cs) byRef |= i < c.f->ref.size() && c.f->ref[i] == '&';
+            if (untyped(x)) { ts.push_back(nullptr); continue; }
+            if (byRef) { ts.push_back(typeOf(x, nullptr)); continue; }
+            Val v = expr(x);
+            if (v.t->k == K::Void) fail(x->pos, "이 식은 값이 없습니다 (void)");
+            ts.push_back(v.t);
+            x = done(v, x->pos);
+        }
+        int k = pick(cs, args, ts, pos, head->d->name);
+        if (k < 0) {
+            std::string got;
+            for (auto* t : ts) got += (got.empty() ? "" : ", ") + (t ? t->str() : std::string("{...}"));
+            fail(pos, "'" + head->d->name + "'에 (" + got + ")을(를) 받는 것이 없습니다. 있는 것: " + listOf(cs));
+        }
+        return cs[k].f;
+    }
+    std::string listOf(const std::vector<Cand>& cs) { std::string s; for (auto& c : cs) s += (s.empty() ? "" : ", ") + signatureText(c.f); return s; }
+    int pick(const std::vector<Cand>& cs, const std::vector<ExprP>& args, const std::vector<Type*>& ts, Pos pos, const std::string& name) {
+        std::vector<std::vector<int>> score(cs.size());
+        std::vector<int> ok;
+        for (size_t c = 0; c < cs.size(); c++) {
+            FuncSym* f = cs[c].f;
+            size_t off = cs[c].member ? 1 : 0, n = args.size() - off;
+            if (n > f->params.size() || n < f->required()) continue;
+            bool fine = true;
+            for (size_t i = 0; fine && i < args.size(); i++) {
+                int r = i < off ? 0 : rank(args[i], ts[i], f->params[i - off], f->ref[i - off]);
+                fine = r >= 0;
+                score[c].push_back(r);
+            }
+            if (fine) ok.push_back((int)c);
+        }
+        for (int c : ok) {
+            bool best = true;
+            for (int o : ok) if (o != c) {
+                bool noWorse = true, better = false;
+                for (size_t i = 0; i < args.size(); i++) { noWorse &= score[c][i] <= score[o][i]; better |= score[c][i] < score[o][i]; }
+                best &= noWorse && better;
+            }
+            if (best) return c;
+        }
+        if (ok.empty()) return -1;
+        std::vector<Cand> amb;
+        for (int c : ok) amb.push_back(cs[c]);
+        fail(pos, "'" + name + "' 호출이 애매합니다. 후보: " + listOf(amb));
+    }
+    // User-defined operator for already evaluated operands; an operand without a type is still to be evaluated. No type back: there is none.
+    Val tryOperator(const std::string& o, std::vector<ExprP> es, std::vector<Val> vs, Pos pos) {
+        std::string n = "operator" + o;
+        std::vector<Cand> cs;
+        if (vs[0].t->k == K::Struct) for (auto* f = findMethod(vs[0].t, n); f; f = f->next) cs.push_back({f, true});
+        for (auto* m : order) {
+            auto it = m->syms.find(n);
+            if (it != m->syms.end() && it->second.f && (m == F->m || !it->second.priv)) for (auto* f = it->second.f; f; f = f->next) cs.push_back({f, false});
+        }
+        // x++ calls the prefix version unless the postfix one, with its extra int, is all there is
+        if (cs.empty()) return {};
+        std::vector<ExprP> args;
+        std::vector<Type*> ts;
+        for (size_t i = 0; i < es.size(); i++) {
+            if (!vs[i].t && !untyped(es[i])) vs[i] = expr(es[i]);
+            ts.push_back(vs[i].t);
+            args.push_back(es[i]);
+        }
+        int k = pick(cs, args, ts, pos, n);
+        if (k < 0) return {};
+        FuncSym* f = cs[k].f;
+        size_t off = cs[k].member ? 1 : 0;
+        for (size_t i = 0; i < args.size(); i++) if (vs[i].t && (i < off || f->ref[i - off] != '&')) args[i] = done(vs[i], es[i]->pos);
+        int self = off ? vs[0].r : -1;
+        return callOne(f, std::vector<ExprP>(args.begin() + off, args.end()), pos, self, off);
+    }
     // Built-in modules may declare variants of a native as name__2, name__3 ...; pick by argument types.
     FuncSym* overload(FuncSym* f, const std::vector<ExprP>& args) {
         if (f->native.empty()) return f;
@@ -1663,16 +2385,35 @@ struct Compiler {
         }
         return f;
     }
-    Val callSym(FuncSym* f, const std::vector<ExprP>& args, Pos pos, int self, bool hasSelf) {
-        f = overload(f, args);
+    Val callSym(FuncSym* f, std::vector<ExprP> args, Pos pos, int self, bool hasSelf) {
+        if (f->native.empty()) f = choose(f, args, pos);
+        else f = overload(f, args);
+        return callOne(f, args, pos, self, hasSelf);
+    }
+    // A default argument sees the names of the file the function is in, not those of the caller.
+    void defaultArg(FuncSym* f, size_t i) {
+        auto locals = std::move(F->locals);
+        auto scopes = std::move(F->scopes);
+        F->locals.clear();
+        F->scopes = {0};
+        Module* m = std::exchange(F->m, f->m);
+        StructSym* self = std::exchange(F->self, nullptr);
+        arg(f->d->params[i].def, f->params[i], f->ref[i]);
+        F->locals = std::move(locals);
+        F->scopes = std::move(scopes);
+        F->m = m;
+        F->self = self;
+    }
+    Val callOne(FuncSym* f, const std::vector<ExprP>& args, Pos pos, int self, bool hasSelf) {
         const std::string& nm = f->d->name;
-        size_t np = f->params.size();
-        if (args.size() > np || (args.size() < np && f->native.empty()))
-            fail(pos, nm + "은(는) 인자가 " + std::to_string(np) + "개 필요한데 " + std::to_string(args.size()) + "개를 받았습니다");
+        size_t np = f->params.size(), need = f->required();
+        if (args.size() > np || (args.size() < need && f->native.empty()))
+            fail(pos, nm + "은(는) 인자가 " + std::to_string(need) + (need < np ? "~" + std::to_string(np) : "") + "개 필요한데 " + std::to_string(args.size()) + "개를 받았습니다");
         int base = F->top;
         if (hasSelf) { int r = alloc(); mov(r, self); }
         for (size_t i = 0; i < np; i++) {
             if (i < args.size()) arg(args[i], f->params[i], f->ref[i]);
+            else if (f->native.empty()) defaultArg(f, i);
             else { int r = alloc(); emit(OP_DEFAULT, r, 0, 0, f->params[i]->id); }
         }
         if (F->top == base) alloc();
@@ -1680,9 +2421,15 @@ struct Compiler {
         if (!f->native.empty()) emitNat(base, F->top - base, nat(f->native));
         else emit(OP_CALL, base, 0, 0, f->index);
         F->top = base + 1;
+        if (f->retRef) {
+            int r = alloc();
+            emit(OP_LOAD, r, base);
+            return {f->ret, r, false, base};
+        }
         return {f->ret, base, true};
     }
     Val callValue(Val f, const std::vector<ExprP>& args, Pos pos) {
+        if (f.t->k == K::Struct) if (FuncSym* m = findMethod(f.t, "operator()")) return callSym(m, args, pos, f.r, true);
         if (f.t->k != K::Func) fail(pos, f.t->str() + "은(는) 호출할 수 없습니다");
         if (args.size() != f.t->fields.size()) fail(pos, "인자가 " + std::to_string(f.t->fields.size()) + "개 필요한데 " + std::to_string(args.size()) + "개를 받았습니다");
         int keep = alloc();
@@ -1708,6 +2455,12 @@ struct Compiler {
             Sym* s = lookup(n, F->m, c->pos);
             if (s && s->f) return callSym(s->f, args, e->pos, -1, false);
             if (s && s->s) return construct(s->s->t, args, e->pos, -1);
+            if (s && (s->alias || s->en) && !s->isVal) {
+                TypeNode ty;
+                ty.pos = c->pos;
+                ty.name = n;
+                return construct(resolve(&ty, F->m), args, e->pos, -1);
+            }
             if (!s) {
                 Val v;
                 bool std = n.rfind("std::", 0) == 0;
@@ -1718,7 +2471,7 @@ struct Compiler {
                     std::string l = foreignList(args, 0, as);
                     return foreign(n + "(" + l + ")", as, e->pos);
                 }
-                std::vector<std::string> ns = {"sort", "swap", "min", "max", "abs", "to_string", "stoi", "stod", "sqrt", "pow", "getline", "reverse", "exit", "assert", "close", "join", "lower_bound", "upper_bound", "accumulate", "max_element", "min_element", "unique", "next_permutation", "count", "find", "fill", "remove", "rotate", "gcd", "lcm", "clamp", "sum"};
+                std::vector<std::string> ns = {"sort", "swap", "min", "max", "abs", "to_string", "stoi", "stod", "sqrt", "pow", "getline", "reverse", "exit", "assert", "close", "join", "lower_bound", "upper_bound", "accumulate", "max_element", "min_element", "unique", "next_permutation", "count", "find", "fill", "remove", "rotate", "gcd", "lcm", "clamp", "sum", "make_pair", "stoll"};
                 for (auto& [k, y] : F->m->syms) if (y.f) ns.push_back(k);
                 for (auto* o : F->m->open) for (auto& [k, y] : o->syms) if (y.f && !y.priv) ns.push_back(k);
                 fail(c->pos, "'" + n + "'라는 함수가 없습니다" + suggest(n, ns));
@@ -1732,9 +2485,9 @@ struct Compiler {
         if (t->k == K::Error) { if (n != "what") return false; s = {{}, tString, false, "error.what"}; return true; }
         auto is = [&](const char* x) { return n == x; };
         if (t->k == K::String) {
-            if (is("substr")) s = {{tInt, tInt}, tString, false, "string.substr", 1};
-            else if (is("find")) s = {{tString, tInt}, tInt, false, "string.find", 1};
-            else if (is("rfind")) s = {{tString}, tInt, false, "string.rfind"};
+            if (is("substr")) s = {{tLong, tLong}, tString, false, "string.substr", 1};
+            else if (is("find")) s = {{tString, tLong}, tLong, false, "string.find", 1};
+            else if (is("rfind")) s = {{tString}, tLong, false, "string.rfind"};
             else if (is("split")) s = {{tString}, vec(tString), false, "string.split", 1};
             else if (is("trim")) s = {{}, tString, false, "string.trim"};
             else if (is("chars")) s = {{}, vec(tString), false, "string.chars"};
@@ -1756,32 +2509,56 @@ struct Compiler {
         }
         if (t->k == K::Vector) {
             Type* E = t->elem;
-            if (is("push_back")) s = {{E}, tVoid, true, "vector.push_back"};
+            const std::string& k = t->name;
+            if (k == "priority_queue") {
+                if (is("push")) s = {{E}, tVoid, true, "pq.push"};
+                else if (is("pop")) s = {{}, tVoid, true, "pq.pop"};
+                else if (is("top")) s = {{}, E, false, "vector.front"};
+                else return false;
+                return true;
+            }
+            if (k == "stack" || k == "queue") {
+                if (is("push")) s = {{E}, tVoid, true, "vector.push_back"};
+                else if (is("pop")) s = {{}, tVoid, true, k == "stack" ? "vector.pop_back" : "vector.pop_front"};
+                else if (is("top") && k == "stack") s = {{}, E, false, "vector.back"};
+                else if (is("front") && k == "queue") s = {{}, E, false, "vector.front"};
+                else if (is("back") && k == "queue") s = {{}, E, false, "vector.back"};
+                else return false;
+                return true;
+            }
+            if (is("push_front") && k == "deque") s = {{E}, tVoid, true, "vector.push_front"};
+            else if (is("pop_front") && k == "deque") s = {{}, tVoid, true, "vector.pop_front"};
+            else if (is("push_back")) s = {{E}, tVoid, true, "vector.push_back"};
             else if (is("pop_back")) s = {{}, tVoid, true, "vector.pop_back"};
             else if (is("clear")) s = {{}, tVoid, true, "vector.clear"};
             else if (is("back")) s = {{}, E, false, "vector.back"};
             else if (is("front")) s = {{}, E, false, "vector.front"};
-            else if (is("insert")) s = {{tInt, E}, tVoid, true, "vector.insert"};
-            else if (is("erase")) s = {{tInt, tInt}, tVoid, true, "vector.erase", 1};
-            else if (is("resize")) s = {{tInt, E}, tVoid, true, "vector.resize", 1};
+            else if (is("insert")) s = {{tLong, E}, tVoid, true, "vector.insert"};
+            else if (is("erase")) s = {{tLong, tLong}, tVoid, true, "vector.erase", 1};
+            else if (is("resize")) s = {{tLong, E}, tVoid, true, "vector.resize", 1};
+            else if (is("assign")) s = {{tLong, E}, tVoid, true, "vector.assign"};
+            else if (is("reserve")) s = {{tLong}, tVoid, true, "noop"};
             else if (is("contains")) s = {{E}, tBool, false, "vector.contains"};
-            else if (is("find")) s = {{E}, tInt, false, "vector.find"};
+            else if (is("find")) s = {{E}, tLong, false, "vector.find"};
             else if (is("join") && E->k == K::String) s = {{tString}, tString, false, "vector.join"};
             else return false;
             return true;
         }
-        if (t->k == K::Map) {
-            if (is("size")) s = {{}, tInt, false, "map.size"};
-            else if (is("count")) s = {{t->key}, tInt, false, "map.contains"};
+        if (t->k == K::Map || t->k == K::Set) {
+            if (is("size")) s = {{}, tLong, false, "map.size"};
+            else if (is("count")) s = {{t->key}, tLong, false, "map.contains"};
             else if (is("contains")) s = {{t->key}, tBool, false, "map.contains"};
-            else if (is("erase")) s = {{t->key}, tVoid, true, "map.erase"};
+            else if (is("erase")) s = {{t->key}, tLong, true, "map.erase"};
             else if (is("clear")) s = {{}, tVoid, true, "map.clear"};
+            else if (is("reserve") && t->hash) s = {{tLong}, tVoid, true, "noop"};
+            else if (is("insert") && t->k == K::Set) s = {{t->key}, tBool, true, "set.insert"};
+            else if (is("at") && t->k == K::Map) s = {{t->key}, t->elem, false, "map.at"};
             else return false;
             return true;
         }
         if (t->k == K::Channel) {
             if (is("close")) s = {{}, tVoid, false, "channel.close"};
-            else if (is("size")) s = {{}, tInt, false, "channel.size"};
+            else if (is("size")) s = {{}, tLong, false, "channel.size"};
             else return false;
             return true;
         }
@@ -1800,7 +2577,7 @@ struct Compiler {
             return true;
         }
         if (t->k == K::Json) {
-            if (is("size")) s = {{}, tInt, false, "json.size"};
+            if (is("size")) s = {{}, tLong, false, "json.size"};
             else if (is("contains")) s = {{tString}, tBool, false, "json.contains"};
             else if (is("keys")) s = {{}, vec(tString), false, "json.keys"};
             else if (is("push_back")) s = {{tJson}, tVoid, false, "json.push"};
@@ -1822,7 +2599,18 @@ struct Compiler {
                 int d = args.size() < 2 ? constI(-1, tInt, -1).r : convert(expr(args[1]), tInt, e->pos).r;
                 return callNat("cin.ignore", {n, d}, tVoid);
             }
+            if (m == "tie") return {tVoid, -1, true};  // nothing to untie
             fail(c->pos, "cin에 '" + m + "'가 없습니다" + suggest(m, {"fail", "eof", "good", "clear", "ignore"}));
+        }
+        if (isStream(o, "cout") || isStream(o, "cerr")) {
+            const std::string& m = c->text;
+            int stream = isStream(o, "cerr") ? 2 : 1;
+            at = e->pos;
+            if (m == "tie") return {tVoid, -1, true};
+            if (m == "flush" && args.empty()) manip(stream, 13, constI(0, tInt, -1).r);
+            else if ((m == "precision" || m == "width") && args.size() == 1) manip(stream, m == "width" ? 4 : 3, shared(args[0], tInt).r);
+            else fail(c->pos, "cout에 '" + m + "'가 없습니다" + suggest(m, {"flush", "precision", "width"}));
+            return {tVoid, -1, true};
         }
         Val b = expr(o);
         const std::string& n = c->text;
@@ -1853,17 +2641,24 @@ struct Compiler {
             return v;
         }
         at = e->pos;
+        if (Val v; containerMethod(b, t, n, o, args, e->pos, v)) return v;
         bool sv = t->k == K::String || t->k == K::Vector;
         if (sv && (n == "size" || n == "length" || n == "empty") && args.empty()) {
             int r = alloc();
             emit(OP_LEN, r, b.r, 0, t->k == K::String ? offsetof(Str, len) : offsetof(Vec, len));
-            if (n != "empty") return {tInt, r, true};
+            if (n != "empty") return {tLong, r, true};
             emit(OP_NOT, r, r);
             return {tBool, r, true};
         }
-        if (t->k == K::Map && n == "empty") { Val v = callNat("map.size", {b.r}, tInt); emit(OP_NOT, v.r, v.r); return {tBool, v.r, true}; }
+        if ((t->k == K::Map || t->k == K::Set) && n == "empty" && args.empty()) { Val v = callNat("map.size", {b.r}, tInt); emit(OP_NOT, v.r, v.r); return {tBool, v.r, true}; }
         Sig s;
-        if (!sig(t, n, s)) fail(c->pos, t->str() + "에 '" + n + "' 메서드가 없습니다");
+        if (!sig(t, n, s)) {
+            if (n == "begin" || n == "end" || n == "rbegin" || n == "rend") fail(c->pos, "반복자는 없습니다. for (auto x : v), 인덱스, *s.begin()처럼 바로 값을 꺼내는 형태만 됩니다");
+            if (n == "find" && (t->k == K::Map || t->k == K::Set)) fail(c->pos, "반복자가 없어서 find 대신 contains를 씁니다: if (s.contains(x))");
+            if (n == "emplace") fail(c->pos, t->str() + "에는 m[키] = 값 을 쓰세요");
+            fail(c->pos, t->str() + "에 '" + n + "' 메서드가 없습니다");
+        }
+        if (n == "resize" && args.size() == 1) needDefault(t->elem, e->pos);
         if (s.mut && constRoot(o)) constError(o);
         if (args.size() > s.ps.size() || args.size() + s.opt < s.ps.size())
             fail(e->pos, n + "의 인자 개수가 맞지 않습니다 (" + std::to_string(s.ps.size()) + "개 필요)");
@@ -1881,9 +2676,60 @@ struct Compiler {
         }
         at = e->pos;
         Val v = callNat(s.nat, rs, s.ret);
-        if (n == "back" || n == "front") v.owned = false;
+        if (n == "back" || n == "front" || n == "top" || n == "at") v.owned = false;
         if (s.mut) changed(o);
         return v;
+    }
+
+    // The methods that do not fit the simple table in sig().
+    bool containerMethod(Val b, Type* t, const std::string& n, ExprP o, const std::vector<ExprP>& args, Pos pos, Val& out) {
+        bool tree = t->k == K::Map || t->k == K::Set;
+        if (t->k == K::Vector && (n == "emplace_back" || n == "emplace_front" || n == "emplace")) {
+            std::string push = seq(t) ? n == "emplace" ? "" : n == "emplace_front" ? "push_front" : "push_back" : n == "emplace" ? "push" : "";
+            if (push.empty()) return false;
+            Val v = construct(t->elem, args, pos, -1);
+            Sig s;
+            if (!sig(t, push, s)) return false;
+            if (constRoot(o)) constError(o);
+            at = pos;
+            out = callNat(s.nat, {b.r, own(convert(v, t->elem, pos)).r}, tVoid);
+            changed(o);
+            return true;
+        }
+        if (t->k == K::Set && n == "emplace") {
+            if (constRoot(o)) constError(o);
+            Val v = construct(t->key, args, pos, -1);
+            out = callNat("set.insert", {b.r, own(convert(v, t->key, pos)).r}, tBool);
+            int keep = out.r;
+            changed(o);
+            out.r = keep;
+            return true;
+        }
+        if (n == "at" && (seq(t) || t->k == K::String)) {
+            if (args.size() != 1) fail(pos, "at은 인자가 1개 필요합니다");
+            int i = shared(args[0], tLong).r, r = alloc();
+            at = pos;
+            emit(t->k == K::String ? OP_SGETC : OP_VECGET, r, b.r, i);
+            out = {t->k == K::String ? tChar : t->elem, r, false};
+            return true;
+        }
+        if (tree && !t->hash && (n == "lower_bound" || n == "upper_bound")) {
+            if (args.size() != 1) fail(pos, n + "은(는) 인자가 1개 필요합니다");
+            Type* p = t->k == K::Map ? pairOf(t->key, t->elem) : t->key;
+            int k = shared(args[0], t->key).r;
+            at = pos;
+            out = callNat("map." + n, {b.r, k, constI(p->id, tInt, -1).r}, p);
+            return true;
+        }
+        auto isBegin = [](ExprP x) { return x->kind == Ex::Call && x->a.size() == 1 && x->a[0]->kind == Ex::Member && x->a[0]->text == "begin"; };
+        if (tree && n == "erase" && args.size() == 1 && isBegin(args[0])) {  // s.erase(s.begin())
+            if (constRoot(o)) constError(o);
+            at = pos;
+            out = callNat("map.erase_first", {b.r}, tVoid);
+            changed(o);
+            return true;
+        }
+        return false;
     }
 
     bool builtin(const std::string& n, ExprP e, const std::vector<ExprP>& a, Val& out) {
@@ -1908,38 +2754,68 @@ struct Compiler {
             out = {tString, r, true};
             return true;
         }
-        if (n == "stoi" || n == "stoll" || n == "stod") {
+        if (n == "stoi" || n == "stol" || n == "stoll" || n == "stoul" || n == "stoull" || n == "stod" || n == "stof") {
             need(1);
             int r = shared(a[0], tString).r;
-            out = callNat(n == "stod" ? "stod" : "stoi", {r}, n == "stod" ? tDouble : tInt);
+            bool d = n == "stod" || n == "stof", u = n.rfind("stou", 0) == 0;
+            at = e->pos;
+            out = callNat(d ? "stod" : u ? "stoull" : n == "stoi" ? "stoi32" : "stoi", {r}, d ? tDouble : u ? tULong : n == "stoi" ? tInt : tLong);
+            if (n == "stof") out = convert(out, tFloat, e->pos);
             return true;
         }
-        if (n == "int" || n == "double" || n == "char" || n == "bool") {
-            need(1);
-            out = convert(expr(a[0]), n == "int" ? tInt : n == "double" ? tDouble : n == "char" ? tChar : tBool, e->pos);
+        static const std::set<std::string> numTypes = {"int", "double", "char", "bool", "float", "short", "long", "unsigned", "size_t", "ptrdiff_t", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t"};
+        if (numTypes.count(n)) {
+            TypeNode ty;
+            ty.pos = e->pos;
+            ty.name = n == "unsigned" ? "unsigned int" : n;
+            out = construct(resolve(&ty, F->m), a, e->pos, -1);
             return true;
         }
+        if (n == "make_pair") {
+            need(2);
+            int base = F->top;
+            Type* ts[2];
+            for (int i = 0; i < 2; i++) {
+                int r = alloc();
+                Val v = own(expr(a[i]));
+                if (v.t->k == K::Void || v.t->k == K::Null) fail(a[i]->pos, "값의 타입을 알 수 없습니다");
+                mov(r, v.r);
+                ts[i] = v.t;
+                F->top = r + 1;
+            }
+            Type* t = pairOf(ts[0], ts[1]);
+            at = e->pos;
+            F->top = base;
+            int r = alloc();
+            emit(OP_NEWSTRUCT, r, base, 2, t->id);
+            out = {t, r, true};
+            return true;
+        }
+        if (n == "ios::sync_with_stdio" || n == "ios_base::sync_with_stdio") { out = {tVoid, -1, true}; return true; }
         if (n == "string") { out = construct(tString, a, e->pos, -1); return true; }
         if (n == "error") { need(1); out = construct(tError, a, e->pos, -1); return true; }
         if (n == "abs") {
             need(1);
             Val v = expr(a[0]);
             if (!num(v.t)) fail(e->pos, "abs는 숫자에만 쓸 수 있습니다");
-            bool d = v.t->k == K::Double;
+            Type* t = promote(v.t);
+            bool d = t->k == K::Double;
+            if (t == tUInt || t == tULong) { out = v; return true; }
             int r = alloc(), z = alloc(), c = alloc();
             mov(r, v.r);
             emit(OP_CONSTI, z);
             emit(d ? OP_LTF : OP_LTI, c, r, z);
             int j = emit(OP_JZ, c);
             emit(d ? OP_NEGF : OP_NEGI, r, r);
+            if (t->wrap()) emit(OP_WRAP, r, r, 0, t->wrap());
             patch(j);
-            out = {d ? tDouble : tInt, r, true};
+            out = {t, r, true};
             return true;
         }
         if (n == "min" || n == "max") {
             if (a.size() == 1 && a[0]->kind == Ex::Init && !a[0]->type && !a[0]->a.empty()) {  // max({a, b, c})
                 Type* t = typeOf(a[0]->a[0], nullptr);
-                for (auto& y : a[0]->a) if (num(t) && typeOf(y, nullptr)->k == K::Double) t = tDouble;
+                for (auto& y : a[0]->a) if (Type* u = typeOf(y, nullptr); num(t) && num(u) && u != t) t = common(t, u);
                 if (!sortable(t)) fail(e->pos, t->str() + "은(는) 비교할 수 없습니다");
                 Val v = braces(vec(t), a[0]->a, a[0]->pos, -1);
                 int l = constI(0, tInt, -1).r, r = constI((int64_t)a[0]->a.size(), tInt, -1).r;
@@ -1955,11 +2831,13 @@ struct Compiler {
             Type* t = x.t;
             if (x.t != y.t) {
                 if (!num(x.t) || !num(y.t)) fail(e->pos, n + "의 두 값은 타입이 같아야 합니다");
-                t = x.t->k == K::Double || y.t->k == K::Double ? tDouble : tInt;
+                t = common(x.t, y.t);
             }
             x = convert(x, t, e->pos);
             y = convert(y, t, e->pos);
-            Val c = n == "min" ? arith("<", y, x, e->pos, -1) : arith("<", x, y, e->pos, -1);
+            if (!sortable(t)) fail(e->pos, t->str() + "은(는) 비교할 수 없습니다");
+            Val c = userBinary("<", a[0], a[1], n == "min" ? y : x, n == "min" ? x : y, e->pos);
+            if (!c.t) c = n == "min" ? arith("<", y, x, e->pos, -1) : arith("<", x, y, e->pos, -1);
             mov(r, x.r);
             int j = emit(OP_JZ, c.r);
             mov(r, y.r);
@@ -1981,7 +2859,15 @@ struct Compiler {
             out = {tVoid, -1, true};
             return true;
         }
-        if (n == "gcd" || n == "lcm") { need(2); int x = shared(a[0], tInt).r, y = shared(a[1], tInt).r; at = e->pos; out = callNat(n, {x, y}, tInt); return true; }
+        if (n == "gcd" || n == "lcm") {
+            need(2);
+            Val x = expr(a[0]), y = expr(a[1]);
+            if (!integral(x.t) || !integral(y.t)) fail(e->pos, n + "은(는) 정수에만 쓸 수 있습니다");
+            Type* t = common(x.t, y.t);
+            at = e->pos;
+            out = convert(callNat(n, {x.r, y.r}, tLong), t, e->pos);
+            return true;
+        }
         if (n == "clamp") {
             need(3);
             auto lo = std::make_shared<Expr>(*e), hi = std::make_shared<Expr>(*e);
@@ -2063,7 +2949,7 @@ struct Compiler {
         bool ranged = k > nb;
         size_t extra = ranged ? k - 2 : k;
         Type* t = x.empty() || (x[0]->kind == Ex::Init && !x[0]->type) ? nullptr : typeOf(x[0], nullptr);
-        bool ok = t && (t->k == K::Vector || t->k == K::String);
+        bool ok = t && (seq(t) || t->k == K::String);
         if (F->m->foreign && (!ok || (extra != na && extra != nb))) return false;  // a C/C++ function of the same name
         if (!t) fail(e->pos, n + "의 첫 인자는 vector나 string 변수여야 합니다");
         if (!ok) fail(e->pos, n + "은(는) vector와 string에 쓸 수 있습니다. " + t->str() + "에는 쓸 수 없습니다");
@@ -2090,14 +2976,14 @@ struct Compiler {
         if ((n == "iota" || n == "partial_sum" || n == "sum") && (!num(E) || E->k == K::Bool)) fail(e->pos, n + "은(는) 숫자 vector에만 쓸 수 있습니다");
         std::vector<int> rs = {v.r};
         size_t p = 1;
-        auto index = [&]() { int r = alloc(); mov(r, shared(x[p], tInt).r); F->top = r + 1; p++; return r; };
+        auto index = [&]() { int r = alloc(); mov(r, shared(x[p], tLong).r); F->top = r + 1; p++; return r; };
         auto length = [&]() { int r = alloc(); emit(OP_LEN, r, v.r, 0, offsetof(Vec, len)); return r; };
         if (*spec == 'm') {  // (v, m) or (v, l, m, r), the order C++ uses
             int l = ranged ? index() : constI(0, tInt, -1).r, m = index();
             rs = {v.r, l, m, ranged ? index() : length()};
         } else if (ranged) { int l = index(); rs = {v.r, l, index()}; }
         else { int l = constI(0, tInt, -1).r; rs = {v.r, l, length()}; }
-        Type* R = al.ret == 'i' ? tInt : al.ret == 'b' ? tBool : tVoid;
+        Type* R = al.ret == 'i' ? tLong : al.ret == 'b' ? tBool : tVoid;
         for (const char* s = spec; *s; s++) {
             if (*s == 'm') continue;
             int r = alloc();
@@ -2110,10 +2996,10 @@ struct Compiler {
             rs.push_back(r);
             p++;
         }
-        if (n == "sum") { R = E->k == K::Double ? tDouble : tInt; rs.push_back(constI(0, tInt, -1).r); }
+        if (n == "sum") { R = E->k == K::Double ? tDouble : E->k == K::ULong ? tULong : tLong; rs.push_back(constI(0, tInt, -1).r); }
         if (al.ret == 's' && !strchr(spec, 'o')) {
             if (!(num(R) && num(E)) && !(R == tString && (E == tString || E == tChar))) fail(e->pos, E->str() + "을(를) " + R->str() + "에 더할 수 없습니다. 더하는 함수를 넘기세요");
-            rs.push_back(constI((int64_t)R->k, tInt, -1).r);
+            rs.push_back(constI(R->id, tInt, -1).r);
         }
         at = e->pos;
         std::string native = n == "stable_sort" ? "sort" : n == "sum" ? "accumulate" : n;
@@ -2129,7 +3015,8 @@ struct Compiler {
     }
     static ExprP nameExpr(const std::string& n, Pos pos) { auto x = std::make_shared<Expr>(); x->kind = Ex::Name; x->pos = pos; x->text = n; return x; }
     bool sortable(Type* t) {
-        if (num(t) || t->k == K::String) return true;
+        if (num(t) || t->k == K::String || t->k == K::Enum) return true;
+        if (t->k == K::Struct && hasLess(t)) return true;
         if (t->k == K::Vector) return sortable(t->elem);
         if (t->k == K::Struct && t->name.rfind("pair<", 0) == 0) return sortable(t->fields[0]) && sortable(t->fields[1]);
         return false;
@@ -2228,7 +3115,7 @@ struct Compiler {
             case St::RangeFor: rangeFor(*s); F->top = top; break;
             case St::Return: ret(*s); F->top = top; break;
             case St::Break:
-                if (F->breaks.empty()) fail(s->pos, "break는 반복문 안에서만 쓸 수 있습니다");
+                if (F->breaks.empty()) fail(s->pos, "break는 반복문이나 switch 안에서만 쓸 수 있습니다");
                 F->breaks.back()->push_back(emit(OP_JMP));
                 break;
             case St::Continue:
@@ -2248,8 +3135,64 @@ struct Compiler {
                     readInto(n);
                 }
                 break;
+            case St::Switch: switchStmt(*s); F->top = top; break;
+            case St::Case: fail(s->pos, "case는 switch 바로 안에만 쓸 수 있습니다");
             case St::Send: break;
         }
+    }
+    // Same rules as C++: a case runs into the next one unless it ends with break.
+    void switchStmt(const Stmt& s) {
+        pushScope();
+        if (s.init) stmt(s.init);
+        if (s.cond) stmt(s.cond);
+        Val v = own(expr(s.expr));
+        if (!integral(v.t) && v.t->k != K::Enum && v.t->k != K::String) fail(s.expr->pos, "switch에는 정수, char, enum, string이 와야 하는데 " + v.t->str() + "입니다");
+        int x = alloc();
+        mov(x, v.r);
+        auto& body = s.then->body;
+        std::map<size_t, int> jumps;
+        std::set<std::string> seen;
+        int def = -1;
+        for (size_t i = 0; i < body.size(); i++) {
+            if (body[i]->kind != St::Case) continue;
+            if (!body[i]->expr) {
+                if (def >= 0) fail(body[i]->pos, "default가 두 번 나왔습니다");
+                def = (int)i;
+                continue;
+            }
+            ExprP c = body[i]->expr;
+            if (std::string k = caseKey(c); !k.empty() && !seen.insert(k).second) fail(c->pos, "같은 case가 두 번 나왔습니다");
+            int save = F->top;
+            at = c->pos;
+            jumps[i] = emit(OP_JNZ, arith("==", {v.t, x, false}, expr(c), c->pos, -1).r);
+            F->top = save;
+        }
+        int none = emit(OP_JMP);
+        std::vector<int> br;
+        F->breaks.push_back(&br);
+        int top = F->top;
+        pushScope();
+        for (size_t i = 0; i < body.size(); i++) {
+            if (body[i]->kind != St::Case) { stmt(body[i]); continue; }
+            // Variables of one case are not visible in the next: jumping there would skip their initial values.
+            popScope();
+            F->top = top;
+            pushScope();
+            if ((int)i == def) patch(none); else patch(jumps[i]);
+        }
+        popScope();
+        F->breaks.pop_back();
+        if (def < 0) patch(none);
+        for (int b : br) patch(b);
+        popScope();
+    }
+    std::string caseKey(ExprP c) {
+        if (c->kind == Ex::Int) return std::to_string(literal(c).second);
+        if (c->kind == Ex::Char) return std::to_string((int)(int8_t)c->text[0]);
+        if (c->kind == Ex::Str) return "\"" + c->text;
+        if (c->kind == Ex::Unary && c->text == "-" && c->a[0]->kind == Ex::Int) return std::to_string(-literal(c->a[0]).second);
+        if (c->kind == Ex::Name && !findLocal(c->text)) if (Sym* s = lookup(c->text, F->m, c->pos)) if (s->isVal) return std::to_string(s->val);
+        return "";
     }
     // `_` skips a value, and a second `err` in the same scope reuses the first one, as in Go.
     void bindName(const std::string& n, Type* t, int r, Pos pos) {
@@ -2365,7 +3308,7 @@ struct Compiler {
             if (s.expr) into(s.expr, t, r);
             else if (s.hasCtor || (t->k == K::Foreign && t->name.back() != '*') || (t->k == K::Native && !s.type->pointer && structOf[t]->methods.count("init")))
                 mov(r, construct(t, s.args, s.pos, r).r);
-            else emit(OP_DEFAULT, r, 0, 0, t->id);
+            else { needDefault(t, s.pos); emit(OP_DEFAULT, r, 0, 0, t->id); }
         }
         F->top = r + 1;
         Local* l = bindValue(s.name, t, r, s.pos);
@@ -2382,6 +3325,15 @@ struct Compiler {
             list = vec(s.type->name == "auto" ? typeOf(s.expr->a[0], nullptr) : resolve(s.type.get(), F->m));
         }
         Val c = expr(s.expr, list);
+        if (c.t->k == K::Set && s.type->ref && !s.type->isConst) {  // the elements of a set never change
+            Stmt k = s;
+            k.type = std::make_shared<TypeNode>(*s.type);
+            k.type->isConst = true;
+            k.expr = done(c, s.expr->pos);
+            rangeFor(k);
+            popScope();
+            return;
+        }
         at = s.pos;
         int o = alloc(), idx = alloc(), n = alloc(), k = alloc(), cont = alloc();
         mov(o, c.r);
@@ -2427,8 +3379,8 @@ struct Compiler {
             return;
         }
         int keys = -1;
-        if (t->k == K::Map) { keys = alloc(); emit(OP_ITERMAP, keys, o, 0, vec(t->key)->id); }
-        else if (t->k != K::Vector && t->k != K::String && t->k != K::Json) fail(s.expr->pos, t->str() + "은(는) 반복할 수 없습니다");
+        if (t->k == K::Map || t->k == K::Set) { keys = alloc(); emit(OP_ITERMAP, keys, o, 0, vec(t->key)->id); }
+        else if (!seq(t) && t->k != K::String && t->k != K::Json) fail(s.expr->pos, t->str() + "은(는) 반복할 수 없습니다");
         emit(OP_CONSTI, idx);
         int start = here();
         int in = F->top;
@@ -2456,6 +3408,8 @@ struct Compiler {
             emit(OP_VECGET, k, keys, idx);
             Val has = callNat("map.contains", {o, k}, tBool);
             co.push_back(emit(OP_JZ, has.r));  // erased while iterating
+            if (t->k == K::Set) { mov(r, k); elemVar(t->key, r, false); }
+            else {
             int p = alloc();
             emit(OP_MAPADDR, p, o, k);
             if (s.names.size() == 2) {
@@ -2482,6 +3436,7 @@ struct Compiler {
                 emit(OP_NEWSTRUCT, r, b, 2, pairOf(t->key, t->elem)->id);
                 bindValue(s.name, pairOf(t->key, t->elem), r, s.pos)->isConst = s.type->ref;
             }
+            }
         }
         loopBody(s.then, br, co);
         for (int x : co) patch(x);
@@ -2499,6 +3454,14 @@ struct Compiler {
             return;
         }
         if (F->ret && F->ret->k == K::Void) fail(s.pos, "void 함수는 값을 return할 수 없습니다");
+        if (F->retRef) {
+            LVal v = lval(s.expr);
+            if (v.t != F->ret) fail(s.expr->pos, "반환 타입이 " + F->ret->str() + "&인데 " + v.t->str() + "입니다");
+            if (v.k != LVal::Mem && v.k != LVal::Deref) fail(s.expr->pos, v.k == LVal::Reg ? "지역 변수의 참조는 반환할 수 없습니다" : "이 값은 참조로 반환할 수 없습니다");
+            mov(0, addressOf(v, s.expr->pos));
+            emit(OP_RET);
+            return;
+        }
         int r = alloc();
         Local* l = s.expr->kind == Ex::Name ? findLocal(s.expr->text) : nullptr;
         if (l && !l->mem && !l->shared && !l->captured && (!F->ret || F->ret == l->t)) {
@@ -2525,21 +3488,24 @@ struct Compiler {
         int base = F->top;
         if (c->kind == Ex::Name && !findLocal(c->text)) {
             Sym* s = lookup(c->text, F->m, c->pos);
-            if (s && s->f && s->f->index >= 0) f = s->f;
+            if (s && s->f && s->f->index >= 0) f = choose(s->f, args, e->pos);
         } else if (c->kind == Ex::Member) {
             Val o = expr(c->a[0]);
             if (o.t->k == K::Pointer) f = findMethod(o.t->elem, c->text);
+            if (f && f->native.empty()) f = choose(f, args, e->pos);
             if (f) { emit(OP_NULLCHK, o.r); self = o.r; }
         }
         if (f && f->index >= 0) {
-            if (args.size() != f->params.size()) fail(e->pos, f->d->name + "은(는) 인자가 " + std::to_string(f->params.size()) + "개 필요합니다");
+            if (args.size() > f->params.size() || args.size() < f->required()) fail(e->pos, f->d->name + "은(는) 인자가 " + std::to_string(f->params.size()) + "개 필요합니다");
             if (self >= 0) { F->top = std::max(F->top, self + 1); }
+            for (auto& x : args) if (x->kind == Ex::Done) F->top = std::max(F->top, x->reg + 1);
             base = F->top;
             if (self >= 0) { int r = alloc(); mov(r, self); }
             for (size_t i = 0; i < args.size(); i++) {
                 if (f->ref[i] == '&') fail(args[i]->pos, "go로 실행하는 함수에는 참조(&)를 넘길 수 없습니다. channel이나 포인터를 쓰세요");
                 arg(args[i], f->params[i], 0);
             }
+            for (size_t i = args.size(); i < f->params.size(); i++) defaultArg(f, i);
             at = e->pos;
             emit(OP_SPAWN, base, -1, F->top - base, f->index);
             return;
@@ -2632,6 +3598,7 @@ struct Compiler {
         fn.f = P->funcs[f->index];
         fn.m = f->m;
         fn.ret = f->ret;
+        fn.retRef = f->retRef;
         fn.self = f->self ? structOf[f->self] : nullptr;
         F = &fn;
         at = f->d->pos;
@@ -2652,8 +3619,72 @@ struct Compiler {
             if (!l.mem && l.name != "this" && fn.boxed.count(l.name)) { emit(OP_BOX, l.r, l.r); l.mem = true; }
             if (gRewind) note(l);
         }
+        if (f->d->isCtor) memberInits(f);
         body(f->d->body);
         F = nullptr;
+    }
+    void setField(int i, Val v) {
+        int self = selfReg(), a = alloc();
+        emit(OP_FIELDADDR, a, self, 0, i);
+        emit(OP_STORE, a, v.r);
+    }
+    void memberInits(FuncSym* f) {
+        Type* t = f->self;
+        auto& in = f->d->inits;
+        if (in.size() == 1 && in[0].first == t->name) {  // P() : P(0) {}
+            callSym(structOf[t]->ctors, in[0].second->a, in[0].second->pos, selfReg(), true);
+            return;
+        }
+        std::map<int, ExprP> byField;  // C++ initializes in the order of declaration
+        for (auto& [n, e] : in) if (!byField.emplace(fieldIndex(t, n, e->pos), e).second) fail(e->pos, "멤버 '" + n + "'을(를) 두 번 초기화합니다");
+        for (auto& [i, e] : byField) {
+            int save = F->top;
+            Type* ft = t->fields[i];
+            Val v;
+            bool same = e->a.size() == 1 && !untyped(e->a[0]) && typeOf(e->a[0], nullptr) == ft;
+            if (same) v = own(expr(e->a[0], ft));
+            else if (e->braces) v = braces(ft, e->a, e->pos, -1);
+            else v = construct(ft, e->a, e->pos, -1);
+            setField(i, own(convert(v, ft, e->pos)));
+            F->top = save;
+        }
+    }
+    // Functions the runtime calls to make a new object of a struct with member initializers or constructors.
+    void hooks(StructSym* s, Module* m) {
+        Type* t = s->t;
+        if (t->k != K::Struct) return;
+        bool any = false;
+        for (auto& f : s->d->fields) any |= f.def != nullptr;
+        at = s->d->pos;
+        if (any) {
+            Fn fn;
+            t->rawFn = (int)P->funcs.size();
+            synth(m, fn, t->name + " 멤버 초기값");
+            fn.self = s;
+            int r = alloc();
+            emit(OP_NEWSTRUCT, r, -1, 0, t->id);
+            declareLocal("this", compose(K::Pointer, t), r, s->d->pos);
+            for (size_t i = 0; i < s->d->fields.size(); i++) {
+                auto& f = s->d->fields[i];
+                if (!f.def) continue;
+                int v = alloc();
+                into(f.def, t->fields[i], v);
+                setField((int)i, {t->fields[i], v, true});
+                F->top = r + 1;
+            }
+            emit(OP_RET);
+            F = nullptr;
+        }
+        if (FuncSym* c = defaultCtor(s)) {
+            Fn fn;
+            t->newFn = (int)P->funcs.size();
+            synth(m, fn, t->name + "()");
+            int r = alloc();
+            emit(OP_NEWSTRUCT, r, 0, 0, t->id);
+            callOne(c, {}, s->d->pos, r, true);
+            emit(OP_RET);
+            F = nullptr;
+        }
     }
     Function* synth(Module* m, Fn& fn, const std::string& name) {
         auto* f = new Function;
@@ -2699,7 +3730,7 @@ struct Compiler {
             if (f->ret->k == K::Void) fail(ex.pos, "void 함수에는 example을 붙일 수 없습니다");
             int a = alloc(), b = alloc();
             for (char r : f->ref) if (r == '&') fail(ex.pos, "참조 매개변수가 있는 함수에는 example을 붙일 수 없습니다");
-            mov(a, callSym(f, ex.args, ex.pos, -1, false).r);
+            mov(a, callOne(f, ex.args, ex.pos, -1, false).r);
             F->top = 2;
             into(ex.expect, f->ret, b);
             at = ex.pos;
@@ -2710,21 +3741,28 @@ struct Compiler {
     }
 
     Compiled run(const std::string& path) {
-        tVoid = prim(K::Void); tBool = prim(K::Bool); tChar = prim(K::Char); tInt = prim(K::Int); tDouble = prim(K::Double);
+        tVoid = prim(K::Void); tBool = prim(K::Bool); tChar = prim(K::Char); tInt = primInt(K::Int, 32, false); tDouble = primInt(K::Double, 64, false);
         tString = prim(K::String); tNull = prim(K::Null); tJson = prim(K::Json); tWG = prim(K::WaitGroup); tMutex = prim(K::Mutex); tError = prim(K::Error);
+        tShort = primInt(K::Int, 16, false); tLong = primInt(K::Int, 64, false); tUShort = primInt(K::Int, 16, true); tUInt = primInt(K::Int, 32, true);
+        tULong = primInt(K::ULong, 64, true); tUChar = primInt(K::Char, 8, true); tFloat = primInt(K::Double, 32, false);
+        tOStream = prim(K::Stream); tOStream->name = "ostream"; tIStream = prim(K::Stream); tIStream->name = "istream";
         vec(tString); vec(tInt); vec(tDouble); vec(tBool); vec(tChar);
         Module* root = loadModule(path, fs::path(path).stem().string(), {});
         declare();
         for (auto* m : order) globals(m);
         for (auto* m : order) {
-            for (auto& s : m->unit.structs) for (auto& [n, f] : m->syms[s->name].s->methods) if (f->index >= 0) function(f);
+            for (auto& s : m->unit.structs) {
+                hooks(m->syms[s->name].s, m);
+                for (auto& d : s->methods) if (FuncSym* f = symOf[d.get()]; f->index >= 0) function(f);
+            }
             for (auto& d : m->unit.funcs) {
-                FuncSym* f = m->syms[d->name].f;
+                FuncSym* f = symOf[d.get()];
                 if (f->index >= 0) { function(f); examples(f); }
             }
         }
         auto it = root->syms.find("main");
         if (it == root->syms.end() || !it->second.f) fail({root->file, 1, 1}, "main 함수가 없습니다. int main() { ... } 을 추가하세요");
+        if (it->second.f->next) fail(it->second.f->next->d->pos, "main은 하나만 있어야 합니다");
         if (!it->second.f->params.empty()) fail(it->second.f->d->pos, "main은 인자를 받지 않습니다. import os; 후 os::args()를 쓰세요");
         P->mainFunc = it->second.f->index;
         P->files = gSources.names;

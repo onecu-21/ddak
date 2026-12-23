@@ -15,7 +15,9 @@
 enum class K : uint8_t {
     Void, Bool, Char, Int, Double, String, Vector, Map, Struct, Pointer, Channel, Func,
     WaitGroup, Mutex, Json, Foreign, Native, Null,
-    Error  // nullptr or an immutable Str*
+    Error,   // nullptr or an immutable Str*
+    ULong,   // unsigned 64-bit; every other integer type is Int with a width and keeps its value in the signed slot
+    Set, Enum, Stream
 };
 
 struct Type {
@@ -26,7 +28,25 @@ struct Type {
     std::vector<std::string> fieldNames;
     std::vector<Type*> fields;          // Struct fields / Func params
     int id = 0;
-    bool isObj() const { return k == K::String || k == K::Vector || k == K::Map || k == K::Struct; }
+    int bits = 0;                       // Int: 16, 32, 64. Double: 32 for float
+    bool uns = false;                   // Int, Char: unsigned. Enum: a plain enum, usable as a number
+    bool hash = false;                  // unordered_map, unordered_set
+    int order = 0;                      // sorted containers: 0 less, 1 greater, 2 cmpT()(a, b)
+    Type* cmpT = nullptr;
+    std::vector<int64_t> values;        // Enum, parallel to fieldNames
+    // Struct: functions called by the runtime, or -1
+    int lessFn = -1, eqFn = -1, callFn = -1;
+    int rawFn = -1;                     // new object with the member initializers applied
+    int newFn = -1;                     // the same plus the default constructor
+    void* cmpObj = nullptr;             // runtime cache
+    // Vector: name is "" or deque, stack, queue, priority_queue
+    bool isObj() const { return k == K::String || k == K::Vector || k == K::Map || k == K::Struct || k == K::Set; }
+    // How to cut a 64-bit result back to this type: negative means signed, 0 means nothing to do.
+    int wrap() const {
+        if (k == K::Char) return uns ? 8 : -8;
+        if (k == K::Enum) return -32;
+        return k != K::Int || bits == 64 ? 0 : uns ? bits : -bits;
+    }
     std::string str() const;
 };
 
@@ -38,14 +58,27 @@ union Slot {
 
 // ---------- heap objects ----------
 struct Str { int64_t len, cap; char* data; };
-struct Vec { Type* t; int64_t len, cap; Slot* data; };
+struct Vec { Type* t; int64_t len, cap; Slot* data; int64_t front; };  // front: free slots before data (deque, queue)
 struct StructObj { Type* t; Slot f[1]; };
-struct SlotLess {
-    K k;
+struct Order {  // the ordering of a set, map or priority_queue
+    Type* c;
     bool operator()(const Slot& a, const Slot& b) const;
 };
-using MapTree = std::map<Slot, Slot, SlotLess, gc_allocator<std::pair<const Slot, Slot>>>;
-struct MapObj { Type* t; MapTree m; MapObj(Type* ty) : t(ty), m(SlotLess{ty->key->k}) {} };
+struct SlotHash { Type* t; size_t operator()(const Slot& a) const; };
+struct SlotEq { Type* t; bool operator()(const Slot& a, const Slot& b) const; };
+using MapTree = std::map<Slot, Slot, Order, gc_allocator<std::pair<const Slot, Slot>>>;
+using HashTab = std::unordered_map<Slot, Slot, SlotHash, SlotEq, gc_allocator<std::pair<const Slot, Slot>>>;
+// map and set (a set has empty values); which one it is depends on t->hash
+struct MapObj { Type* t; MapTree m; MapObj(Type* ty) : t(ty), m(Order{ty}) {} };
+struct HashObj { Type* t; HashTab m; HashObj(Type* ty) : t(ty), m(0, SlotHash{ty->key}, SlotEq{ty->key}) {} };
+template <class F> decltype(auto) onMap(void* p, F f) {
+    if ((*(Type**)p)->hash) return f(((HashObj*)p)->m);
+    return f(((MapObj*)p)->m);
+}
+template <class F> decltype(auto) onMaps(void* a, void* b, F f) {  // two of the same type
+    if ((*(Type**)a)->hash) return f(((HashObj*)a)->m, ((HashObj*)b)->m);
+    return f(((MapObj*)a)->m, ((MapObj*)b)->m);
+}
 struct Function;
 struct Closure { Function* fn; int64_t ncap; Slot caps[1]; };
 struct NativeObj { void* ptr; Type* t; void* extra; };
@@ -64,10 +97,11 @@ struct JsonVal {
 #define INLINE_OPS(X) \
     X(NOP) X(CONSTI) X(MOV) X(ADDI) X(SUBI) X(MULI) X(ADDF) X(SUBF) X(MULF) X(DIVF) \
     X(EQI) X(NEI) X(LTI) X(LEI) X(EQF) X(NEF) X(LTF) X(LEF) X(NOT) X(NEGI) X(NEGF) \
-    X(ANDI) X(ORI) X(XORI) X(SHLI) X(SHRI) X(INVI) X(I2F) X(F2I) X(TRUNC8) X(JMP) X(JZ) X(JNZ) \
+    X(ADDW) X(SUBW) X(MULW) X(INCW) /* 32-bit int */ X(WRAP) X(LTU) X(LEU) X(SHRU) X(U2F) X(F32) \
+    X(ANDI) X(ORI) X(XORI) X(SHLI) X(SHRI) X(INVI) X(I2F) X(F2I) X(JMP) X(JZ) X(JNZ) \
     X(LOAD) X(STORE) X(ADDR) X(INC) X(LEN) X(CALL) X(RET)
 #define HELPER_OPS(X) \
-    X(DIVI) X(MODI) X(CONSTS) X(COPY) X(DEFAULT) X(EQ) X(SLT) X(CONCAT) X(APPEND) X(TOSTR) \
+    X(DIVI) X(MODI) X(DIVU) X(MODU) X(CONSTS) X(COPY) X(DEFAULT) X(EQ) X(SLT) X(CONCAT) X(APPEND) X(TOSTR) \
     X(GLOBAL) X(NEWSTRUCT) X(FIELD) X(FIELDADDR) X(NEWVEC) X(VECGET) X(VECADDR) X(SGETC) X(SSETC) \
     X(MAPADDR) X(CALLNAT) X(CALLV) X(CLOSURE) X(SPAWN) X(BOX) X(PRINT) X(ENDL) X(READ) X(EOFCHK) \
     X(NEWCHAN) X(SEND) X(RECV) X(SELECT) X(NEWWG) X(NEWMUTEX) X(WATCH) X(TRACE) X(EXAMPLE) \
@@ -102,6 +136,7 @@ struct Function {
     bool hasLoop = false;
     int retType = -1;
     std::vector<K> paramKinds;
+    std::string refs;                    // per parameter: s this, & reference, c const reference, v value
     std::vector<Instr> code;
     // runtime
     Code native = nullptr;
@@ -164,11 +199,28 @@ Vec* mkVec(Type* t, int64_t n);
 void vecPush(Vec* v, Slot x);
 Slot deepCopy(Type* t, Slot s);
 Slot defaultVal(Type* t);
+Slot userCall(int fn, std::initializer_list<Slot> args);  // a Ddak function, from native code on the current goroutine
+bool slotLess(Type* t, Slot a, Slot b);
+int slotCmp(Type* t, Slot a, Slot b);
+inline int64_t wrapInt(int64_t v, int64_t code) {
+    switch (code) {
+        case -8: return (int8_t)v;
+        case 8: return (uint8_t)v;
+        case -16: return (int16_t)v;
+        case 16: return (uint16_t)v;
+        case -32: return (int32_t)v;
+        case 32: return (uint32_t)v;
+    }
+    return v;
+}
+struct NumFmt { char conv = 'g'; int prec = 6; };
+extern NumFmt gNumFmt;  // how display() writes doubles
 bool deepEq(Type* t, Slot a, Slot b);
 std::string display(Type* t, Slot s, bool nested = false);
 StructObj* mkStruct(Type* t);
 Type* findType(K k, const std::string& name);
 Type* vecOf(K elem);
+Type* vecOfInt(int bits, bool uns);
 inline Slot SI(int64_t v) { Slot s; s.i = v; return s; }
 inline Slot SD(double v) { Slot s; s.d = v; return s; }
 inline Slot SP(void* v) { Slot s; s.p = v; return s; }

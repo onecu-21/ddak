@@ -1,0 +1,2 @@
+// ctorexplicit.ddak:2:78: 에러: int을(를) P(으)로
+struct P { int x; explicit P(int x) : x(x) {} }; void f(P p){} int main(){ f(3); }

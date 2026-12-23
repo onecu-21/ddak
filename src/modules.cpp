@@ -45,7 +45,7 @@ void write(string path, string data);
 void append(string path, string data);
 bool exists(string path);
 bool is_dir(string path);
-int size(string path);
+long long size(string path);
 void remove(string path);
 void mkdir(string path);
 void copy(string from, string to);
@@ -54,7 +54,7 @@ vector<string> list(string path);
 )"},
 {"time", R"(
 double now();
-int now_ms();
+long long now_ms();
 void sleep(int ms);
 string format(double t, string fmt);
 )"},
@@ -65,9 +65,9 @@ vector<string> find_all(string text, string pattern);
 string replace(string text, string pattern, string to);
 )"},
 {"random", R"(
-int range(int low, int high);
+long long range(long long low, long long high);
 double real();
-void seed(int n);
+void seed(long long n);
 )"},
 {"crypto", R"(
 string sha256(string s);
@@ -142,7 +142,7 @@ static std::string curlPrelude() {
 native Handle { string body; int status; double total_time; string error; };
 Handle easy_init();
 int easy_setopt(Handle h, int option, string value);
-int easy_setopt__2(Handle h, int option, int value);
+int easy_setopt__2(Handle h, int option, long long value);
 int easy_setopt__3(Handle h, int option, bool value);
 int easy_setopt__4(Handle h, int option, vector<string> value);
 int easy_setopt__5(Handle h, int option, func<void, string> value);

@@ -1,0 +1,2 @@
+// stackempty.ddak:2: 실행 에러: 빈 stack에서 pop
+int main(){ stack<int> s; s.pop(); }

@@ -1,0 +1,2 @@
+// switchscope.ddak:2:80: 에러: 's'라는 이름이 없습니다
+int main(){ int x=2; switch(x){ case 1: string s = "a"; break; case 2: cout << s; } }
