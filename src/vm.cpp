@@ -372,7 +372,7 @@ H(MAPADDR) {
     });
 }
 H(CALLNAT) { C->prog->nativePtrs[imm](C, R + a); }
-H(TRYNAT) {
+static __attribute__((noinline)) void tryNat(Ctx* C, Slot* R, int64_t a, int64_t c, int64_t imm) {
     C->catching = true;
     try {
         C->prog->nativePtrs[imm](C, R + a);
@@ -382,6 +382,12 @@ H(TRYNAT) {
         R[c].p = mkStr(e.msg);
     }
     C->catching = false;
+}
+// Compiled code calls this one. The unwinder looks one function past the one that catches, and the one of
+// Windows on ARM prints a line for each function it does not know.
+H(TRYNAT) {
+    tryNat(C, R, a, c, imm);
+    __asm__ volatile("");  // not a tail call
 }
 H(CALLV) {
     auto* k = (Closure*)R[b].p;
