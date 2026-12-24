@@ -1,6 +1,10 @@
+## 0.3.1
+
+- **배열 모듈 이름이 `np`에서 `numddak`로 바뀌었습니다.** `import numddak as np;`로 쓰면 나머지 코드는 그대로입니다. `import np;`는 더 이상 되지 않습니다. 설명은 [docs/numddak.md](https://github.com/onecu-21/ddak/blob/main/docs/numddak.md)
+
 ## 0.3.0
 
-- **NumPy 같은 배열:** `import np;`. `a + b`, `a[1:3, 0]`, `a[a > 5]`, `np.matmul`, `a.sum(0)`, 난수 등. 설명은 [docs/np.md](https://github.com/onecu-21/ddak/blob/main/docs/np.md)
+- **NumPy 같은 배열:** `import np;`. `a + b`, `a[1:3, 0]`, `a[a > 5]`, `np.matmul`, `a.sum(0)`, 난수 등. 설명은 [docs/np.md](https://github.com/onecu-21/ddak/blob/v0.3.0/docs/np.md)
 - **같은 배열을 GPU에서:** `import sycl as np;`. Intel GPU에서 확인했습니다. **아래 설치 파일에는 들어 있지 않고**, Linux에서 소스로 빌드해야 합니다. NVIDIA용은 컴파일만 확인했습니다.
 
 ## 0.2.1
@@ -43,7 +47,7 @@ curl -fsSL https://raw.githubusercontent.com/onecu-21/ddak/main/install.sh | sh
 |---|---|---|
 | 언어, 표준 모듈, JIT | O | O |
 | `ddak build` | g++ 필요 | MSYS2의 g++ 필요 |
-| `np` | O | O |
+| `numddak` | O | O |
 | `sycl` | 소스에서 빌드 | 아직 안 됨 |
 | `gui`, `qt` | Qt 6 설치 필요 | O |
 | C/C++ `import` | g++ 필요 | 아직 안 됨 |
