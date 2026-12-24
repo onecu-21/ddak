@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <utility>
 #include <cstdint>
 #include <cstdio>
@@ -132,6 +133,7 @@ using Native = void (*)(Ctx*, Slot*);
 extern Helper helperTable[OP_COUNT];
 
 struct MemoCache;
+struct LoopEntry { int64_t pc; Code code; LoopEntry* next; };  // from the jump target pc on, with the registers of the VM
 struct Function {
     std::string name;
     int nparams = 0;
@@ -143,9 +145,10 @@ struct Function {
     std::string refs;                    // per parameter: s this, & reference, c const reference, v value
     std::vector<Instr> code;
     // runtime
-    Code native = nullptr;
-    int calls = 0;
-    bool jitFailed = false;
+    std::atomic<Code> native{nullptr};
+    std::atomic<LoopEntry*> loops{nullptr};  // compiled code that takes over in the middle of a call
+    std::atomic<int> heat{0};                // calls, and the turns of its loops
+    bool queued = false;                     // the JIT was asked for it
     MemoCache* cache = nullptr;
 };
 
@@ -182,7 +185,10 @@ struct DdakError { std::string msg; };  // thrown by rtError while catching; nev
 // ---------- runtime API ----------
 extern Program* gProg;
 extern bool gRewind;
-extern void (*gJitHook)(Function*);
+// Asks the JIT for a function, or with pc >= 0 for the rest of a running call from there. The answer
+// comes later, in Function::native or Function::loops.
+extern void (*gJitHook)(Function*, int64_t pc);
+extern int gJitHeat;
 extern std::vector<std::string> gArgs;
 
 [[noreturn]] void rtError(Ctx* c, const std::string& msg);

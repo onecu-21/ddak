@@ -77,6 +77,7 @@ int main(int argc, char** argv) {
     if (examples) c.prog->mainFunc = -1;
     else if (jit && !rewind) enableJit();
     initProgram(c.prog);
+    compileAll();
     int rc = runProgram(c.prog, true);
     fflush(nullptr);
     _exit(rc);  // skip static destructors of LLVM, clang and Qt

@@ -1,10 +1,13 @@
 // Bytecode -> LLVM IR. The same translation serves the JIT (ORC) and `ddak build`.
+// `ddak build` translates the whole program at once. The JIT takes the functions that turned out to be hot, together
+// with what they call, and works on a thread of its own while the VM goes on.
 // Simple operations are inlined; everything else calls the VM's helper table, so all modes behave the same.
 #include "backend.h"
 #include "port.h"
 #include <cstdlib>
 #include <algorithm>
 #include <memory>
+#include <unordered_map>
 #include <utility>
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
 #include <llvm/IR/IRBuilder.h>
@@ -17,9 +20,16 @@
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Target/TargetMachine.h>
+#include <llvm/Transforms/Utils/BasicBlockUtils.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/Config/llvm-config.h>
 #include <climits>
+#include <condition_variable>
+#include <cstring>
+#include <deque>
+#include <llvm/Support/thread.h>
+#include <mutex>
+#include <optional>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -40,19 +50,57 @@ struct Gen {
     llvm::Type *f64, *ptr, *vd;
     FunctionCallee callIdx, errFn;
     GlobalVariable* table;
-    std::vector<llvm::Function*> fns;
+    std::vector<llvm::Function*> fns;     // i64 (Ctx*, registers, arguments...); null when not in this module
+    MDNode *tHead, *tSlot, *tChar, *tCtx;  // kinds of memory that never overlap
 
-    Gen(Module& m, Program* p) : X(m.getContext()), M(m), P(p), B(X) {
+    Gen(Module& m, Program* p) : X(m.getContext()), M(m), P(p), B(X), fns(p->funcs.size()) {
         i64 = B.getInt64Ty(); i8 = B.getInt8Ty(); f64 = B.getDoubleTy(); ptr = B.getPtrTy(); vd = B.getVoidTy();
         callIdx = M.getOrInsertFunction("ddak_call_idx", vd, ptr, i64, ptr);
         AttrBuilder ab(X);
         ab.addAttribute(Attribute::NoReturn).addAttribute(Attribute::Cold);
         errFn = M.getOrInsertFunction("ddak_err", AttributeList().addFnAttributes(X, ab), vd, ptr, i64, i64, i64);
         table = new GlobalVariable(M, ArrayType::get(ptr, OP_COUNT), false, GlobalValue::ExternalLinkage, nullptr, "helperTable");
-        for (size_t i = 0; i < P->funcs.size(); i++)
-            fns.push_back(llvm::Function::Create(FunctionType::get(vd, {ptr, ptr}, false), GlobalValue::ExternalLinkage, "ddak_f" + std::to_string(i), M));
-        for (size_t i = 0; i < P->funcs.size(); i++) gen(i);
+        MDBuilder md(X);
+        auto* root = md.createTBAARoot("ddak");
+        auto kind = [&](const char* n) { auto* t = md.createTBAAScalarTypeNode(n, root); return md.createTBAAStructTagNode(t, t, 0); };
+        tHead = kind("header");  // length and data of a Vec or Str
+        tSlot = kind("slot");    // registers, elements, fields, globals
+        tChar = kind("char");
+        tCtx = kind("ctx");
     }
+    void add(const std::vector<int>& which) {
+        for (int i : which) {
+            std::vector<llvm::Type*> ps(2 + P->funcs[i]->nparams, i64);
+            ps[0] = ps[1] = ptr;
+            fns[i] = llvm::Function::Create(FunctionType::get(i64, ps, false), GlobalValue::InternalLinkage, "f" + std::to_string(i), M);
+        }
+        for (int i : which) gen(i, fns[i], -1);
+    }
+    // void (Ctx*, registers), as the runtime calls it
+    llvm::Function* outer(const std::string& name) {
+        auto* f = llvm::Function::Create(FunctionType::get(vd, {ptr, ptr}, false), GlobalValue::ExternalLinkage, name, M);
+        f->addFnAttr(Attribute::NoUnwind);
+        return f;
+    }
+    llvm::Function* entry(int i, const std::string& name) {
+        L = outer(name);
+        C = L->getArg(0);
+        R = L->getArg(1);
+        B.SetInsertPoint(BasicBlock::Create(X, "", L));
+        std::vector<Value*> args{C, R};
+        for (int k = 0; k < P->funcs[i]->nparams; k++) args.push_back(load(slot(k), tSlot));
+        store(B.CreateCall(fns[i], args), slot(0), tSlot);
+        B.CreateRetVoid();
+        return L;
+    }
+    // Takes over a call that the VM is in the middle of
+    void loopEntry(int i, int64_t pc, const std::string& name) { gen(i, outer(name), pc); }
+    Value* load(Value* p, MDNode* kind, llvm::Type* t = nullptr) {
+        auto* l = B.CreateLoad(t ? t : i64, p);
+        l->setMetadata(LLVMContext::MD_tbaa, kind);
+        return l;
+    }
+    void store(Value* v, Value* p, MDNode* kind) { B.CreateStore(v, p)->setMetadata(LLVMContext::MD_tbaa, kind); }
 
     ::Function* F;
     llvm::Function* L;
@@ -67,7 +115,7 @@ struct Gen {
         auto range = [&](int64_t r, int64_t n) { for (int64_t i = 0; i < n; i++) m(r + i); };
         for (auto& i : F->code) switch (i.op) {
             case OP_ADDR: m(i.b); break;
-            case OP_CALL: range(i.a, std::max(1, P->funcs[i.imm]->nparams)); break;
+            case OP_CALL: break;
             case OP_CALLNAT: range(i.a, std::max(1, i.b)); break;
             case OP_TRYNAT: range(i.a, std::max(1, i.b)); m(i.c); break;
             case OP_CALLV: range(i.a, std::max(1, i.c)); m(i.b); break;
@@ -82,12 +130,13 @@ struct Gen {
         }
     }
     Value* slot(int64_t r) { return B.CreateConstInBoundsGEP1_64(i64, R, r); }
-    Value* get(int r) { return mem[r] ? B.CreateLoad(i64, slot(r)) : B.CreateLoad(i64, loc[r]); }
+    Value* get(int r) { return mem[r] ? load(slot(r), tSlot) : B.CreateLoad(i64, loc[r]); }
     void set(int r, Value* v) {
         if (v->getType()->isIntegerTy(1)) v = B.CreateZExt(v, i64);
         else if (v->getType()->isDoubleTy()) v = B.CreateBitCast(v, i64);
         else if (v->getType()->isPointerTy()) v = B.CreatePtrToInt(v, i64);
-        B.CreateStore(v, mem[r] ? slot(r) : loc[r]);
+        if (mem[r]) store(v, slot(r), tSlot);
+        else B.CreateStore(v, loc[r]);
     }
     Value* wrap(Value* v, int64_t code) {
         if (!code) return v;
@@ -97,10 +146,10 @@ struct Gen {
     }
     Value* getF(int r) { return B.CreateBitCast(get(r), f64); }
     Value* getP(int r) { return B.CreateIntToPtr(get(r), ptr); }
-    Value* field(Value* p, int64_t off, llvm::Type* t) { return B.CreateLoad(t, B.CreateConstInBoundsGEP1_64(i8, p, off)); }
+    Value* field(Value* p, int64_t off, llvm::Type* t, MDNode* kind) { return load(B.CreateConstInBoundsGEP1_64(i8, p, off), kind, t); }
     void where(const Instr& i) {
-        B.CreateStore(B.getInt64(i.line), B.CreateConstInBoundsGEP1_64(i8, C, offsetof(Ctx, line)));
-        B.CreateStore(B.getInt64(i.file), B.CreateConstInBoundsGEP1_64(i8, C, offsetof(Ctx, file)));
+        store(B.getInt64(i.line), B.CreateConstInBoundsGEP1_64(i8, C, offsetof(Ctx, line)), tCtx);
+        store(B.getInt64(i.file), B.CreateConstInBoundsGEP1_64(i8, C, offsetof(Ctx, file)), tCtx);
     }
     // if (ok) continue; else report runtime error `kind` with two values
     void guard(Value* ok, const Instr& i, int kind, Value* x, Value* y) {
@@ -113,9 +162,10 @@ struct Gen {
         B.CreateUnreachable();
         B.SetInsertPoint(good);
     }
-    void gen(size_t fi) {
+    // from: where to start, or -1 for a function called with its arguments
+    void gen(size_t fi, llvm::Function* into, int64_t from) {
         F = P->funcs[fi];
-        L = fns[fi];
+        L = into;
         L->addFnAttr(Attribute::NoUnwind);
         C = L->getArg(0);
         R = L->getArg(1);
@@ -126,19 +176,28 @@ struct Gen {
         loc.assign(mem.size(), nullptr);
         for (size_t r = 0; r < mem.size(); r++) if (!mem[r]) {
             loc[r] = B.CreateAlloca(i64);
-            B.CreateStore((int)r < F->nparams ? (Value*)B.CreateLoad(i64, slot(r)) : B.getInt64(0), loc[r]);
-        }
+            // The registers of the VM; there is no more than nregs of them
+            Value* v = from >= 0 ? (int)r < F->nregs ? load(slot(r), tSlot) : B.getInt64(0)
+                                 : (int)r < F->nparams ? (Value*)L->getArg(2 + r) : B.getInt64(0);
+            B.CreateStore(v, loc[r]);
+        } else if (from < 0 && (int)r < F->nparams) store(L->getArg(2 + r), slot(r), tSlot);
         size_t n = F->code.size();
         std::vector<BasicBlock*> bb(n + 1);
         for (auto& i : F->code) if (i.op == OP_JMP || i.op == OP_JZ || i.op == OP_JNZ) if (!bb[i.imm]) bb[i.imm] = BasicBlock::Create(X, "", L);
-        bool open = true;
+        bool open = from < 0;
+        if (!open) B.CreateBr(bb[from]);
         for (size_t k = 0; k < n; k++) {
             if (bb[k]) { if (open) B.CreateBr(bb[k]); B.SetInsertPoint(bb[k]); open = true; }
             else if (!open) continue;
             open = instr(F->code[k], bb, k);
         }
         if (bb[n]) { if (open) B.CreateBr(bb[n]); B.SetInsertPoint(bb[n]); open = true; }
-        if (open) B.CreateRetVoid();
+        if (open) ret();
+        EliminateUnreachableBlocks(*L);
+    }
+    void ret() {
+        if (L->getReturnType()->isVoidTy()) { store(get(0), slot(0), tSlot); B.CreateRetVoid(); }
+        else B.CreateRet(get(0));
     }
     bool instr(const Instr& i, std::vector<BasicBlock*>& bb, size_t k) {
         auto next = [&](Value* cond, bool jumpIfTrue) {
@@ -196,17 +255,14 @@ struct Gen {
             case OP_JMP: B.CreateBr(bb[i.imm]); return false;
             case OP_JZ: next(B.CreateICmpEQ(get(i.a), B.getInt64(0)), true); break;
             case OP_JNZ: next(B.CreateICmpNE(get(i.a), B.getInt64(0)), true); break;
-            case OP_LOAD: set(i.a, B.CreateLoad(i64, getP(i.b))); break;
-            case OP_STORE: B.CreateStore(get(i.b), getP(i.a)); break;
+            case OP_LOAD: set(i.a, load(getP(i.b), tSlot)); break;
+            case OP_STORE: store(get(i.b), getP(i.a), tSlot); break;
             case OP_ADDR: set(i.a, slot(i.b)); break;
             case OP_INC: set(i.a, B.CreateAdd(get(i.a), B.getInt64(i.imm))); break;
-            case OP_LEN: set(i.a, field(getP(i.b), i.imm, i64)); break;
-            case OP_RET:
-                if (!mem[0]) B.CreateStore(B.CreateLoad(i64, loc[0]), slot(0));
-                B.CreateRetVoid();
-                return false;
+            case OP_LEN: set(i.a, field(getP(i.b), i.imm, i64, tHead)); break;
+            case OP_RET: ret(); return false;
             case OP_CALL: call(i); break;
-            case OP_GLOBAL: set(i.a, B.CreateConstInBoundsGEP1_64(i64, field(C, offsetof(Ctx, globals), ptr), i.imm)); break;
+            case OP_GLOBAL: set(i.a, B.CreateConstInBoundsGEP1_64(i64, field(C, offsetof(Ctx, globals), ptr, tCtx), i.imm)); break;
             case OP_DIVI: case OP_MODI: {
                 Value *x = get(i.b), *y = get(i.c), *z = B.getInt64(0);
                 bool div = i.op == OP_DIVI;
@@ -228,23 +284,23 @@ struct Gen {
                 Value* o = get(i.b);
                 guard(B.CreateICmpNE(o, B.getInt64(0)), i, 2, B.getInt64(0), B.getInt64(0));
                 Value* p = B.CreateConstInBoundsGEP1_64(i8, B.CreateIntToPtr(o, ptr), offsetof(StructObj, f) + 8 * i.imm);
-                set(i.a, i.op == OP_FIELD ? (Value*)B.CreateLoad(i64, p) : p);
+                set(i.a, i.op == OP_FIELD ? load(p, tSlot) : p);
                 break;
             }
             case OP_VECGET: case OP_VECADDR: {
-                Value *v = getP(i.b), *x = get(i.c), *n = field(v, offsetof(Vec, len), i64);
+                Value *v = getP(i.b), *x = get(i.c), *n = field(v, offsetof(Vec, len), i64, tHead);
                 guard(B.CreateICmpULT(x, n), i, 3, x, n);
-                Value* p = B.CreateInBoundsGEP(i64, field(v, offsetof(Vec, data), ptr), x);
-                set(i.a, i.op == OP_VECGET ? (Value*)B.CreateLoad(i64, p) : p);
+                Value* p = B.CreateInBoundsGEP(i64, field(v, offsetof(Vec, data), ptr, tHead), x);
+                set(i.a, i.op == OP_VECGET ? load(p, tSlot) : p);
                 break;
             }
             case OP_SGETC: case OP_SSETC: {
                 bool g = i.op == OP_SGETC;
-                Value *s = getP(g ? i.b : i.a), *x = get(g ? i.c : i.b), *n = field(s, offsetof(Str, len), i64);
+                Value *s = getP(g ? i.b : i.a), *x = get(g ? i.c : i.b), *n = field(s, offsetof(Str, len), i64, tHead);
                 guard(B.CreateICmpULT(x, n), i, 3, x, n);
-                Value* p = B.CreateInBoundsGEP(i8, field(s, offsetof(Str, data), ptr), x);
-                if (g) set(i.a, B.CreateSExt(B.CreateLoad(i8, p), i64));
-                else B.CreateStore(B.CreateTrunc(get(i.c), i8), p);
+                Value* p = B.CreateInBoundsGEP(i8, field(s, offsetof(Str, data), ptr, tHead), x);
+                if (g) set(i.a, B.CreateSExt(load(p, tChar, i8), i64));
+                else store(B.CreateTrunc(get(i.c), i8), p, tChar);
                 break;
             }
             default: {
@@ -259,25 +315,54 @@ struct Gen {
     }
     void call(const Instr& i) {
         ::Function* t = P->funcs[i.imm];
-        where(i);
         Value* args = slot(i.a);
-        if (t->memo) { B.CreateCall(callIdx, {C, B.getInt64(i.imm), args}); return; }
+        // Through memory: the slots of the arguments are free, whether or not these registers live there
+        auto spill = [&] { for (int k = 0; k < t->nparams; k++) if (!mem[i.a + k]) store(get(i.a + k), slot(i.a + k), tSlot); };
+        auto viaRuntime = [&] {
+            where(i);
+            spill();
+            B.CreateCall(callIdx, {C, B.getInt64(i.imm), args});
+            return load(args, tSlot);
+        };
+        if (t->memo) { set(i.a, viaRuntime()); return; }
         auto* fast = BasicBlock::Create(X, "", L);
         auto* slow = BasicBlock::Create(X, "", L);
         auto* done = BasicBlock::Create(X, "", L);
+        Value* code = nullptr;
+        if (!fns[i.imm]) {  // compiled apart from this, or not yet
+            auto* at = ConstantExpr::getIntToPtr(B.getInt64((uint64_t)(uintptr_t)&t->native), ptr);
+            auto* l = B.CreateLoad(ptr, at);
+            l->setAtomic(AtomicOrdering::Acquire);
+            l->setAlignment(Align(8));
+            code = l;
+        }
         Value* end = B.CreateConstInBoundsGEP1_64(i64, args, t->nregs + 80);
         Value* sp = B.CreateIntrinsic(Intrinsic::frameaddress, {ptr}, {B.getInt32(0)});
-        Value* ok = B.CreateAnd(B.CreateICmpULE(end, field(C, offsetof(Ctx, regsEnd), ptr)),
-                                B.CreateICmpUGE(sp, field(C, offsetof(Ctx, stackLimit), ptr)));
+        Value* ok = B.CreateAnd(B.CreateICmpULE(end, field(C, offsetof(Ctx, regsEnd), ptr, tCtx)),
+                                B.CreateICmpUGE(sp, field(C, offsetof(Ctx, stackLimit), ptr, tCtx)));
+        if (code) ok = B.CreateAnd(ok, B.CreateIsNotNull(code));
         MDBuilder md(X);
         B.CreateCondBr(ok, fast, slow, md.createBranchWeights(1000, 1));
         B.SetInsertPoint(fast);
-        B.CreateCall(fns[i.imm], {C, args});
+        Value* r;
+        if (code) {
+            spill();
+            B.CreateCall(FunctionType::get(vd, {ptr, ptr}, false), code, {C, args});
+            r = load(args, tSlot);
+        } else {
+            std::vector<Value*> v{C, args};
+            for (int k = 0; k < t->nparams; k++) v.push_back(get(i.a + k));
+            r = B.CreateCall(fns[i.imm], v);
+        }
         B.CreateBr(done);
         B.SetInsertPoint(slow);
-        B.CreateCall(callIdx, {C, B.getInt64(i.imm), args});
+        Value* r2 = viaRuntime();
         B.CreateBr(done);
         B.SetInsertPoint(done);
+        auto* phi = B.CreatePHI(i64, 2);
+        phi->addIncoming(r, fast);
+        phi->addIncoming(r2, slow);
+        set(i.a, phi);
     }
 };
 
@@ -295,59 +380,158 @@ void optimize(Module& M, TargetMachine* TM) {
     PB.buildPerModuleDefaultPipeline(OptimizationLevel::O2).run(M, MAM);
 }
 
-std::unique_ptr<orc::LLJIT> jit;
-bool jitTried = false;
+// ---------- JIT ----------
+struct Request { ::Function* f; int64_t pc; };
+struct Jit {
+    std::unique_ptr<orc::LLJIT> j;
+    std::optional<orc::JITTargetMachineBuilder> jtmb;
+    std::unique_ptr<TargetMachine> tm;
+    std::unordered_map<::Function*, int> index;
+    int modules = 0;
+    bool broken = false;
 
-// The whole program is compiled at the first hot function, so calls between functions are direct.
-void compileAll(::Function* f) {
-    if (!jitTried) {
-        jitTried = true;
-        auto ctx = std::make_unique<LLVMContext>();
-        auto mod = std::make_unique<Module>("ddak", *ctx);
-        auto die = [](Error e) { std::cerr << "JIT를 쓸 수 없어 VM으로 계속합니다: " << toString(std::move(e)) << "\n"; };
-        auto jtmb = orc::JITTargetMachineBuilder::detectHost();
-        if (!jtmb) { die(jtmb.takeError()); goto out; }
+    bool fail(Error e) {
+        std::cerr << "JIT를 쓸 수 없어 VM으로 계속합니다: " << toString(std::move(e)) << "\n";
+        broken = true;
+        return false;
+    }
+    bool start() {
+        if (j) return true;
+        auto b = orc::JITTargetMachineBuilder::detectHost();
+        if (!b) return fail(b.takeError());
 #ifdef _WIN32
-        jtmb->setCodeModel(CodeModel::Large);  // the runtime may be further than 2 GB away
+        b->setCodeModel(CodeModel::Large);  // the runtime may be further than 2 GB away
 #endif
-        auto tm = jtmb->createTargetMachine();
-        if (!tm) { die(tm.takeError()); goto out; }
-        mod->setDataLayout((*tm)->createDataLayout());
-#if LLVM_VERSION_MAJOR >= 21
-        mod->setTargetTriple((*tm)->getTargetTriple());
-#else
-        mod->setTargetTriple((*tm)->getTargetTriple().str());
-#endif
-        Gen g(*mod, gProg);
-        if (verifyModule(*mod, &errs())) { std::cerr << "내부 오류: 잘못된 LLVM IR\n"; goto out; }
-        optimize(*mod, tm->get());
-        auto j = orc::LLJITBuilder().setJITTargetMachineBuilder(*jtmb).create();
-        if (!j) { die(j.takeError()); goto out; }
+        auto t = b->createTargetMachine();
+        if (!t) return fail(t.takeError());
+        tm = std::move(*t);
+        jtmb = *b;
+        auto made = orc::LLJITBuilder().setJITTargetMachineBuilder(*b).create();
+        if (!made) return fail(made.takeError());
         orc::SymbolMap syms;
-        auto& es = (*j)->getExecutionSession();
-        auto def = [&](const char* n, void* p) { syms[(*j)->mangleAndIntern(n)] = {orc::ExecutorAddr::fromPtr(p), JITSymbolFlags::Exported}; };
+        auto def = [&](const char* n, void* p) { syms[(*made)->mangleAndIntern(n)] = {orc::ExecutorAddr::fromPtr(p), JITSymbolFlags::Exported}; };
         auto cb = [](void* c, const char* n, void* p) { (*(decltype(def)*)c)(n, p); };
         ddakJitSymbols(cb, &def);
-        (void)es;
-        if (auto e = (*j)->getMainJITDylib().define(orc::absoluteSymbols(syms))) { die(std::move(e)); goto out; }
-        if (auto e = (*j)->addIRModule(orc::ThreadSafeModule(std::move(mod), std::move(ctx)))) { die(std::move(e)); goto out; }
-        for (size_t i = 0; i < gProg->funcs.size(); i++) {
-            auto a = (*j)->lookup("ddak_f" + std::to_string(i));
-            if (!a) { die(a.takeError()); goto out; }
-            gProg->funcs[i]->native = a->toPtr<Code>();
-        }
-        jit = std::move(*j);
+        if (auto e = (*made)->getMainJITDylib().define(orc::absoluteSymbols(syms))) return fail(std::move(e));
+        for (size_t i = 0; i < gProg->funcs.size(); i++) index[gProg->funcs[i]] = (int)i;
+        j = std::move(*made);
+        return true;
     }
-out:
-    if (!f->native) f->jitFailed = true;
+    // What is compiled along with a function: what it calls, if that is hot too or small enough to be inlined.
+    // The rest is called through Function::native.
+    std::vector<int> group(int root) {
+        std::vector<int> v{root};
+        std::vector<bool> in(gProg->funcs.size());
+        in[root] = true;
+        size_t total = gProg->funcs[root]->code.size();
+        for (size_t k = 0; k < v.size(); k++) for (auto& i : gProg->funcs[v[k]]->code) {
+            if (i.op != OP_CALL || in[i.imm]) continue;
+            auto* t = gProg->funcs[i.imm];
+            size_t n = t->code.size();
+            bool hot = t->heat.load(std::memory_order_relaxed) >= gJitHeat / 4 && !t->native.load(std::memory_order_relaxed);
+            if (t->memo || (n > 60 && !hot) || total + n > 6000) continue;
+            in[i.imm] = true;
+            total += n;
+            v.push_back((int)i.imm);
+        }
+        return v;
+    }
+    // Compiles these functions. Those in `out` are entered from outside.
+    void compile(const std::vector<int>& which, const std::vector<int>& out, int loopFn, int64_t pc) {
+        if (broken || !start()) return;
+        auto ctx = std::make_unique<LLVMContext>();
+        auto mod = std::make_unique<Module>("ddak", *ctx);
+        mod->setDataLayout(tm->createDataLayout());
+#if LLVM_VERSION_MAJOR >= 21
+        mod->setTargetTriple(tm->getTargetTriple());
+#else
+        mod->setTargetTriple(tm->getTargetTriple().str());
+#endif
+        std::string id = "_" + std::to_string(modules++);
+        {
+            Gen g(*mod, gProg);
+            g.add(which);
+            for (int i : out) g.entry(i, "ddak_f" + std::to_string(i) + id);
+            if (loopFn >= 0) g.loopEntry(loopFn, pc, "ddak_loop" + id);
+        }
+        if (verifyModule(*mod, &errs())) { std::cerr << "내부 오류: 잘못된 LLVM IR\n"; broken = true; return; }
+        optimize(*mod, tm.get());
+        if (auto e = j->addIRModule(orc::ThreadSafeModule(std::move(mod), std::move(ctx)))) { fail(std::move(e)); return; }
+        for (int i : out) {
+            auto a = j->lookup("ddak_f" + std::to_string(i) + id);
+            if (!a) { fail(a.takeError()); return; }
+            gProg->funcs[i]->native.store(a->toPtr<Code>(), std::memory_order_release);
+        }
+        if (loopFn >= 0) {
+            auto a = j->lookup("ddak_loop" + id);
+            if (!a) { fail(a.takeError()); return; }
+            auto& l = gProg->funcs[loopFn]->loops;
+            l.store(new LoopEntry{pc, a->toPtr<Code>(), l.load(std::memory_order_relaxed)}, std::memory_order_release);
+        }
+    }
+    void handle(const Request& r) {
+        if (broken || !start()) return;
+        int i = index.at(r.f);
+        if (r.pc < 0) {
+            if (r.f->native.load(std::memory_order_relaxed)) return;
+        } else {
+            for (auto* e = r.f->loops.load(std::memory_order_relaxed); e; e = e->next) if (e->pc == r.pc) return;
+        }
+        auto which = group(i);
+        std::vector<int> out;
+        // A hot function that came along needs no module of its own
+        for (int k : which) {
+            auto* t = gProg->funcs[k];
+            if ((k == i ? r.pc < 0 : t->heat.load(std::memory_order_relaxed) >= gJitHeat / 4) && !t->native.load(std::memory_order_relaxed)) out.push_back(k);
+        }
+        compile(which, out, r.pc < 0 ? -1 : i, r.pc);
+    }
+} jit;
+
+std::mutex queueLock;
+std::condition_variable queueReady;
+std::deque<Request> queue;
+
+void worker() {
+    while (true) {
+        Request r;
+        {
+            std::unique_lock l(queueLock);
+            queueReady.wait(l, [] { return !queue.empty(); });
+            r = queue.front();
+            queue.pop_front();
+        }
+        jit.handle(r);
+    }
+}
+void askWorker(::Function* f, int64_t pc) {
+    static bool started = false;
+    if (!started) {
+        started = true;
+        llvm::thread(std::optional<unsigned>(16u << 20), worker).detach();  // LLVM needs more stack than macOS gives a thread
+    }
+    { std::lock_guard l(queueLock); queue.push_back({f, pc}); }
+    queueReady.notify_one();
 }
 
 }  // namespace
 
+// DDAK_JIT is for tests. all: compile everything before the start. now: compile early, and wait for it.
 void enableJit() {
     InitializeNativeTarget();
     InitializeNativeTargetAsmPrinter();
-    gJitHook = compileAll;
+    const char* mode = getenv("DDAK_JIT");
+    if (mode && !strcmp(mode, "now")) {
+        gJitHeat = 2;
+        gJitHook = [](::Function* f, int64_t pc) { jit.handle({f, pc}); };
+    } else gJitHook = askWorker;
+}
+void compileAll() {
+    const char* mode = getenv("DDAK_JIT");
+    if (!gJitHook || !mode || strcmp(mode, "all")) return;
+    std::vector<int> v(gProg->funcs.size());
+    for (size_t i = 0; i < v.size(); i++) v[i] = (int)i;
+    jit.compile(v, v, -1, -1);
 }
 
 int buildNative(Compiled& c, const std::string& outArg) {
@@ -374,10 +558,14 @@ int buildNative(Compiled& c, const std::string& outArg) {
     mod.setTargetTriple(triple);
 #endif
     Gen g(mod, c.prog);
+    std::vector<int> all(c.prog->funcs.size());
+    for (size_t i = 0; i < all.size(); i++) all[i] = (int)i;
+    g.add(all);
     // main(argc, argv) { return ddak_aot_main(argc, argv, blob, size, functions); }
     auto& B = g.B;
     auto* blob = B.CreateGlobalString(serialize(*c.prog), "", 0, &mod, false);
-    std::vector<Constant*> fp(g.fns.begin(), g.fns.end());
+    std::vector<Constant*> fp;
+    for (int i : all) fp.push_back(g.entry(i, "ddak_f" + std::to_string(i)));
     auto* at = ArrayType::get(g.ptr, fp.size());
     auto* tab = new GlobalVariable(mod, at, true, GlobalValue::PrivateLinkage, ConstantArray::get(at, fp));
     auto* i32 = B.getInt32Ty();

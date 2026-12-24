@@ -199,10 +199,20 @@ void rtError(Ctx* c, const std::string& msg) {
 // ---------- calls ----------
 struct MemoCache { std::unordered_map<std::string, Slot*> m; };
 
+// Only the one thread that runs Ddak code writes heat; the JIT thread reads it.
+static inline bool heatUp(Function* f, int by) {
+    int h = f->heat.load(std::memory_order_relaxed) + by;
+    f->heat.store(h, std::memory_order_relaxed);
+    return h >= gJitHeat;
+}
 static void callBody(Ctx* c, Function* f, Slot* R) {
-    if (!f->native && gJitHook && !f->jitFailed && (f->hasLoop || ++f->calls > 200)) gJitHook(f);
-    if (f->native) f->native(c, R);
-    else vmRun(c, f, R);
+    if (Code n = f->native.load(std::memory_order_acquire)) return n(c, R);
+    if (gJitHook && !f->queued && heatUp(f, 1)) {
+        f->queued = true;
+        gJitHook(f, -1);
+        if (Code n = f->native.load(std::memory_order_acquire)) return n(c, R);
+    }
+    vmRun(c, f, R);
 }
 
 void ddakCall(Ctx* c, Function* f, Slot* R) {
@@ -543,7 +553,28 @@ static inline int64_t d2i(double d, int64_t mode) {  // 0: 64-bit, 1: int, 2: un
     return f2i(d);
 }
 
+// A loop of this call went back to pc for the turns-th time. Compiled code for the rest of the call, if there is some.
+static Code loopTurn(Function* f, int64_t pc, int64_t turns) {
+    auto find = [&]() -> Code {
+        for (auto* e = f->loops.load(std::memory_order_acquire); e; e = e->next) if (e->pc == pc) return e->code;
+        return nullptr;
+    };
+    if (Code c = find()) return c;
+    // Other calls of f may gain from it too, which costs less than taking over each of them
+    if (turns < gJitHeat && heatUp(f, 1) && !f->queued) { f->queued = true; gJitHook(f, -1); }
+    // Asked again after ever more turns: by then the program may be in another loop of f
+    if (turns >= gJitHeat && turns % gJitHeat == 0 && __builtin_popcountll(turns / gJitHeat) == 1) { gJitHook(f, pc); return find(); }
+    return nullptr;
+}
+
 void vmRun(Ctx* C, Function* f, Slot* R) {
+    int64_t turns = 0;
+#define JUMP { \
+        const Instr* to = code + in->imm; \
+        if (to <= in && gJitHook) if (Code n = loopTurn(f, in->imm, ++turns)) return n(C, R); \
+        in = to; \
+        continue; \
+    }
     const Instr* code = f->code.data();
     const Instr* in = code;
 #define U(x) ((uint64_t)R[in->x].i)
@@ -588,9 +619,9 @@ void vmRun(Ctx* C, Function* f, Slot* R) {
             case OP_SHRU: R[in->a].i = (int64_t)(U(b) >> (U(c) & 63)); break;
             case OP_U2F: R[in->a].d = (double)U(b); break;
             case OP_F32: R[in->a].d = (float)R[in->b].d; break;
-            case OP_JMP: in = code + in->imm; continue;
-            case OP_JZ: if (!R[in->a].i) { in = code + in->imm; continue; } break;
-            case OP_JNZ: if (R[in->a].i) { in = code + in->imm; continue; } break;
+            case OP_JMP: JUMP
+            case OP_JZ: if (!R[in->a].i) JUMP break;
+            case OP_JNZ: if (R[in->a].i) JUMP break;
             case OP_LOAD: R[in->a] = *(Slot*)R[in->b].p; break;
             case OP_STORE: *(Slot*)R[in->a].p = R[in->b]; break;
             case OP_ADDR: R[in->a].p = &R[in->b]; break;

@@ -11,7 +11,8 @@
 
 Program* gProg = nullptr;
 bool gRewind = false;
-void (*gJitHook)(Function*) = nullptr;
+void (*gJitHook)(Function*, int64_t) = nullptr;
+int gJitHeat = 1000;
 std::vector<std::string> gArgs;
 
 std::string Type::str() const {
