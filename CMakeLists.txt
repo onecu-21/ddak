@@ -37,6 +37,9 @@ endif()
 
 add_executable(ddak src/main.cpp src/lexer.cpp src/parser.cpp src/compiler.cpp src/llvm.cpp src/ffi_load.cpp src/packages.cpp)
 target_include_directories(ddak SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
+# ddak exports its symbols to the plugins. Those of LLVM must stay inside: the graphics drivers that webview loads
+# bring an LLVM of another version, and would call ours.
+set_source_files_properties(src/llvm.cpp PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden;-fvisibility-inlines-hidden")
 target_compile_definitions(ddak PRIVATE DDAK_VERSION="${PROJECT_VERSION}")
 target_link_libraries(ddak PRIVATE $<LINK_LIBRARY:WHOLE_ARCHIVE,ddakrt> ${LLVM_LIB})
 set_target_properties(ddak PROPERTIES ENABLE_EXPORTS ON)

@@ -85,7 +85,7 @@ cmake -S . -B build -G Ninja && ninja -C build
 build/ddak main.ddak            # 실행 (VM + JIT)
 build/ddak build main.ddak      # 네이티브 실행 파일
 build/ddak --rewind main.ddak   # 에러가 나면 시간 되감기
-tests/run.sh vm                 # 테스트: vm, jit, aot
+tests/run.sh vm                 # 테스트: vm, jit, now(되도록 빨리 JIT), aot
 ```
 
 ## 에디터

@@ -1,6 +1,7 @@
 // Entry points used by LLVM-generated code.
 #include "port.h"
 #include <cstdlib>
+#include <cmath>
 #include "runtime.h"
 
 extern "C" void ddak_call_idx(Ctx* c, int64_t i, Slot* args) { ddakCall(c, c->prog->funcs[i], args); }
@@ -12,10 +13,10 @@ extern "C" [[noreturn]] void ddak_err(Ctx* c, int64_t kind, int64_t x, int64_t n
         default: rtError(c, "인덱스 " + std::to_string(x) + "가 범위를 벗어났습니다 (크기 " + std::to_string(n) + ")");
     }
 }
+extern "C" void* ddak_new(int64_t type, int64_t) { return mkStruct(gProg->types[type]); }
 extern "C" void ddak_reg_native(const char* n, void (*f)(void*, Slot*)) { regNative(n, (Native)f); }
 extern "C" int ddak_aot_main(int argc, char** argv, const char* blob, int64_t size, Code* fns) {
-    GC_set_all_interior_pointers(1);
-    GC_INIT();
+    initGC();
     initConsole();
     for (int i = 0; i < argc; i++) gArgs.push_back(argv[i]);
     Program* p = deserialize(std::string(blob, size));
@@ -36,8 +37,12 @@ extern "C" void DDAK_CHKSTK();
 #endif
 void ddakJitSymbols(void (*def)(void*, const char*, void*), void* u) {
     def(u, "ddak_call_idx", (void*)ddak_call_idx);
+    def(u, "ddak_new", (void*)ddak_new);
     def(u, "ddak_err", (void*)ddak_err);
     def(u, "helperTable", (void*)helperTable);
+    // For CPUs without an instruction for them
+    def(u, "floor", (void*)(double (*)(double))floor);
+    def(u, "ceil", (void*)(double (*)(double))ceil);
 #ifdef _WIN32
 #ifdef __aarch64__
     def(u, "__chkstk", (void*)DDAK_CHKSTK);

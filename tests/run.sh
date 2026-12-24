@@ -1,11 +1,13 @@
 #!/bin/bash
-# usage: tests/run.sh [vm|jit|aot]   runs every test in parallel
+# usage: tests/run.sh [vm|jit|now|aot]   runs every test in parallel
+# jit: compiled in the background, as users have it. now: compiled as early as possible, so that the tests get to run it
 cd "$(dirname "$0")"; MODE=${1:-jit}; export DDAK=${DDAK:-../build/ddak} MODE; T=$(mktemp -d); export T
 [ -x "$DDAK" ] || { echo "$DDAK 가 없습니다. 먼저 빌드하세요"; exit 1; }
 one() {
   f=$1; b=${f%.ddak}; n=${b//\//_}; in=/dev/null; [ -f $b.in ] && in=$b.in
   case $MODE in
     vm) timeout 60 $DDAK --no-jit $f <$in >$T/$n 2>&1;;
+    now) DDAK_JIT=now timeout 60 $DDAK $f <$in >$T/$n 2>&1;;
     jit) timeout 60 $DDAK $f <$in >$T/$n 2>&1;;
     aot) timeout 100 $DDAK build $f -o $T/$n.exe >$T/$n 2>&1 && timeout 60 $T/$n.exe <$in >$T/$n 2>&1;;
   esac

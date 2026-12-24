@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <utility>
 #include <cstdint>
 #include <cstdio>
@@ -123,6 +124,7 @@ struct Instr {
     int32_t a = 0, b = 0, c = 0;
     int64_t imm = 0;
     int32_t line = 0, file = 0;
+    // CALLV while the VM runs: imm is 0, 1 + the index of the one function called here so far, or -1 for several
 };
 
 struct Ctx;
@@ -132,6 +134,7 @@ using Native = void (*)(Ctx*, Slot*);
 extern Helper helperTable[OP_COUNT];
 
 struct MemoCache;
+struct LoopEntry { int64_t pc; Code code; LoopEntry* next; };  // from the jump target pc on, with the registers of the VM
 struct Function {
     std::string name;
     int nparams = 0;
@@ -143,10 +146,14 @@ struct Function {
     std::string refs;                    // per parameter: s this, & reference, c const reference, v value
     std::vector<Instr> code;
     // runtime
-    Code native = nullptr;
-    int calls = 0;
-    bool jitFailed = false;
+    std::atomic<Code> native{nullptr};
+    std::atomic<LoopEntry*> loops{nullptr};  // compiled code that takes over in the middle of a call
+    std::atomic<int> heat{0};                // calls, and the turns of its loops
+    bool queued = false;                     // the JIT was asked for it
+    bool seen = false;                       // called
+    bool again = false;                      // called more than once
     MemoCache* cache = nullptr;
+    int id = 0;                          // index in Program::funcs
 };
 
 struct Program {
@@ -175,6 +182,8 @@ struct Ctx {
     int64_t line = 0, file = 0;
     Slot* spare = nullptr;
     int64_t spareSize = 0;
+    Slot* callbackRegs = nullptr;  // kept by callClosure for its next call
+    int64_t callbackSize = 0;
     bool catching = false;  // inside a native called through `auto [v, err] = ...`
 };
 struct DdakError { std::string msg; };  // thrown by rtError while catching; never crosses Ddak frames
@@ -182,13 +191,17 @@ struct DdakError { std::string msg; };  // thrown by rtError while catching; nev
 // ---------- runtime API ----------
 extern Program* gProg;
 extern bool gRewind;
-extern void (*gJitHook)(Function*);
+// Asks the JIT for a function, or with pc >= 0 for the rest of a running call from there. The answer
+// comes later, in Function::native or Function::loops.
+extern void (*gJitHook)(Function*, int64_t pc);
+extern int gJitHeat;
 extern std::vector<std::string> gArgs;
 
 [[noreturn]] void rtError(Ctx* c, const std::string& msg);
 void ddakCall(Ctx* c, Function* f, Slot* args);
 void vmRun(Ctx* c, Function* f, Slot* R);
 Slot callClosure(Ctx* c, Slot clo, const std::vector<Slot>& args);  // from native code
+void initGC();
 void initProgram(Program* p);
 int runProgram(Program* p, bool runExamples);
 

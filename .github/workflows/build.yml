@@ -26,6 +26,7 @@ jobs:
       - run: sudo ln -sf /usr/bin/clang++-19 /usr/local/bin/clang++
       - { name: test vm, run: xvfb-run -a tests/run.sh vm }
       - { name: test jit, if: "!cancelled()", run: xvfb-run -a tests/run.sh jit }
+      - { name: test jit at once, if: "!cancelled()", run: xvfb-run -a tests/run.sh now }
       - { name: test aot, if: "!cancelled()", run: xvfb-run -a tests/run.sh aot }
       - run: tools/package.sh build
       - uses: actions/upload-artifact@v4
@@ -45,6 +46,7 @@ jobs:
           echo "SKIP=webview" >> "$GITHUB_ENV"
       - { name: test vm, run: tests/run.sh vm }
       - { name: test jit, if: "!cancelled()", run: tests/run.sh jit }
+      - { name: test jit at once, if: "!cancelled()", run: tests/run.sh now }
       - { name: test aot, if: "!cancelled()", run: tests/run.sh aot }
       - run: tools/package.sh build
       - uses: actions/upload-artifact@v4
@@ -76,6 +78,7 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DDDAK_LLVM_VERSION= && ninja -k 0 -C build
       - { name: test vm, run: tests/run.sh vm }
       - { name: test jit, if: "!cancelled()", run: tests/run.sh jit }
+      - { name: test jit at once, if: "!cancelled()", run: tests/run.sh now }
       - { name: test aot, if: "!cancelled()", run: tests/run.sh aot }
       - run: tools/package.sh build
       - name: installer

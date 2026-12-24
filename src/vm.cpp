@@ -199,10 +199,21 @@ void rtError(Ctx* c, const std::string& msg) {
 // ---------- calls ----------
 struct MemoCache { std::unordered_map<std::string, Slot*> m; };
 
+// Only the one thread that runs Ddak code writes heat; the JIT thread reads it.
+static inline bool heatUp(Function* f, int by) {
+    int h = f->heat.load(std::memory_order_relaxed) + by;
+    f->heat.store(h, std::memory_order_relaxed);
+    return h >= gJitHeat;
+}
 static void callBody(Ctx* c, Function* f, Slot* R) {
-    if (!f->native && gJitHook && !f->jitFailed && (f->hasLoop || ++f->calls > 200)) gJitHook(f);
-    if (f->native) f->native(c, R);
-    else vmRun(c, f, R);
+    if (Code n = f->native.load(std::memory_order_acquire)) return n(c, R);
+    if (gJitHook && !f->queued && heatUp(f, 1) && f->again) {
+        f->queued = true;
+        gJitHook(f, -1);
+        if (Code n = f->native.load(std::memory_order_acquire)) return n(c, R);
+    }
+    if (std::exchange(f->seen, true)) f->again = true;
+    vmRun(c, f, R);
 }
 
 void ddakCall(Ctx* c, Function* f, Slot* R) {
@@ -252,17 +263,22 @@ Slot callClosure(Ctx* c, Slot clo, const std::vector<Slot>& args) {
     auto* k = (Closure*)clo.p;
     if (!k) rtError(c, "빈 함수를 호출했습니다");
     int64_t n = (int64_t)args.size() + k->ncap;
-    auto* R = (Slot*)GC_MALLOC((n + k->fn->nregs + 96) * sizeof(Slot));
+    int64_t size = n + k->fn->nregs + 96;
+    Slot* R = std::exchange(c->callbackRegs, nullptr);  // a callback inside the callback finds nothing here
+    if (R && c->callbackSize >= size) size = c->callbackSize;
+    else R = (Slot*)GC_MALLOC(size * sizeof(Slot));
     size_t i = 0;
     for (auto& a : args) R[i++] = a;
     for (int64_t j = 0; j < k->ncap; j++) R[i++] = k->caps[j];
     Slot* end = c->regsEnd;
-    c->regsEnd = R + n + k->fn->nregs + 96;
+    c->regsEnd = R + size;
     int64_t line = c->line, file = c->file;
     ddakCall(c, k->fn, R);
     c->line = line;
     c->file = file;
     c->regsEnd = end;
+    c->callbackRegs = R;
+    c->callbackSize = size;
     return R[0];
 }
 
@@ -543,7 +559,28 @@ static inline int64_t d2i(double d, int64_t mode) {  // 0: 64-bit, 1: int, 2: un
     return f2i(d);
 }
 
+// A loop of this call went back to pc for the turns-th time. Compiled code for the rest of the call, if there is some.
+static Code loopTurn(Function* f, int64_t pc, int64_t turns) {
+    auto find = [&]() -> Code {
+        for (auto* e = f->loops.load(std::memory_order_acquire); e; e = e->next) if (e->pc == pc) return e->code;
+        return nullptr;
+    };
+    if (Code c = find()) return c;
+    // Other calls of f may gain from it too, which costs less than taking over each of them
+    if (turns < gJitHeat && heatUp(f, 1) && !f->queued && f->again) { f->queued = true; gJitHook(f, -1); }
+    // Asked again after ever more turns: by then the program may be in another loop of f
+    if (turns >= gJitHeat && turns % gJitHeat == 0 && __builtin_popcountll(turns / gJitHeat) == 1) { gJitHook(f, pc); return find(); }
+    return nullptr;
+}
+
 void vmRun(Ctx* C, Function* f, Slot* R) {
+    int64_t turns = 0;
+#define JUMP { \
+        const Instr* to = code + in->imm; \
+        if (to <= in && gJitHook) if (Code n = loopTurn(f, in->imm, ++turns)) return n(C, R); \
+        in = to; \
+        continue; \
+    }
     const Instr* code = f->code.data();
     const Instr* in = code;
 #define U(x) ((uint64_t)R[in->x].i)
@@ -588,9 +625,9 @@ void vmRun(Ctx* C, Function* f, Slot* R) {
             case OP_SHRU: R[in->a].i = (int64_t)(U(b) >> (U(c) & 63)); break;
             case OP_U2F: R[in->a].d = (double)U(b); break;
             case OP_F32: R[in->a].d = (float)R[in->b].d; break;
-            case OP_JMP: in = code + in->imm; continue;
-            case OP_JZ: if (!R[in->a].i) { in = code + in->imm; continue; } break;
-            case OP_JNZ: if (R[in->a].i) { in = code + in->imm; continue; } break;
+            case OP_JMP: JUMP
+            case OP_JZ: if (!R[in->a].i) JUMP break;
+            case OP_JNZ: if (R[in->a].i) JUMP break;
             case OP_LOAD: R[in->a] = *(Slot*)R[in->b].p; break;
             case OP_STORE: *(Slot*)R[in->a].p = R[in->b]; break;
             case OP_ADDR: R[in->a].p = &R[in->b]; break;
@@ -601,6 +638,13 @@ void vmRun(Ctx* C, Function* f, Slot* R) {
                 ddakCall(C, C->prog->funcs[in->imm], R + in->a);
                 break;
             case OP_RET: return;
+            case OP_CALLV:
+                if (auto* k = (Closure*)R[in->b].p) {
+                    std::atomic_ref<int64_t> seen(const_cast<Instr*>(in)->imm);
+                    int64_t s = seen.load(std::memory_order_relaxed);
+                    if (s != k->fn->id + 1 && s != -1) seen.store(s ? -1 : k->fn->id + 1, std::memory_order_relaxed);
+                }
+                [[fallthrough]];
             default:
                 C->line = in->line; C->file = in->file;
                 helperTable[in->op](C, R, in->a, in->b, in->c, in->imm);
@@ -612,6 +656,7 @@ void vmRun(Ctx* C, Function* f, Slot* R) {
 // ---------- program start ----------
 void initProgram(Program* p) {
     gProg = p;
+    for (size_t i = 0; i < p->funcs.size(); i++) p->funcs[i]->id = (int)i;
     p->globals = (Slot*)GC_MALLOC_UNCOLLECTABLE(sizeof(Slot) * (p->nglobals + 1));
     for (auto& m : p->modules) loadPlugin(m);
     for (auto& n : p->natives) {

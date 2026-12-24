@@ -1,0 +1,63 @@
+// Loops long enough to be compiled while they run, with objects that may or may not leave them
+struct V { double x, y; V operator+(const V& o) const { return V{x + o.x, y + o.y}; } double dot(const V& o) const { return x * o.x + y * o.y; } };
+struct P { int a, b; };
+struct N { int v; N* next; };
+P swapped(P p) { return P{p.b, p.a}; }
+int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+int odd(int n);
+int even(int n) { return n == 0 ? 1 : odd(n - 1); }
+int odd(int n) { return n == 0 ? 0 : even(n - 1); }
+int early(int n) { for (int i = 0; ; i++) for (int j = 0; j < 100; j++) if (i * 100 + j == n) return i + j; }
+long long apply(func<int, int> f, int n) { long long s = 0; for (int i = 0; i < n; i++) s += f(i); return s; }
+int main() {
+    int n = 300000;
+    // the object of the last turn is used in this one, together with the new one
+    P a{1, 2}, old{0, 0};
+    long long s = 0;
+    for (int i = 0; i < n; i++) { P b{a.b, (a.a + i) % 1000}; old = a; a = b; s += old.a * 3 + a.b - old.b; }
+    cout << a.a << " " << a.b << " " << old.a << " " << old.b << " " << s << endl;
+    // two that change places
+    P p{1, 2}, q{3, 4};
+    for (int i = 0; i < n; i++) { P t = p; p = q; q = t; q.a = (q.a + i) % 97; p.b ^= q.a; }
+    cout << p.a << " " << p.b << " " << q.a << " " << q.b << endl;
+    // copies are apart
+    P c{5, 6};
+    for (int i = 0; i < n; i++) { P d = c; d.a++; if (i % 3 == 0) c = d; else c.b = d.a - c.b; }
+    cout << c.a << " " << c.b << endl;
+    for (int i = 0; i < n; i++) c = swapped(c);
+    cout << c.a << " " << c.b << endl;
+    // kept in a vector now and then
+    vector<P> kept;
+    for (int i = 0; i < n; i++) { P e{i, i * 2}; if (i % 50000 == 7) kept.push_back(e); e.a = -1; }
+    for (auto& k : kept) cout << k.a << "," << k.b << " ";
+    cout << endl;
+    // a list keeps every object, and pointers stay different
+    N* head = nullptr;
+    for (int i = 0; i < n; i++) { N* k = new N{i, head}; if (i % 1000 == 0) head = k; }
+    int len = 0; long long sum = 0;
+    for (N* k = head; k; k = k->next) { len++; sum += k->v; }
+    cout << len << " " << sum << endl;
+    V u{0.0, 0.0}; double t = 0;
+    for (int i = 0; i < n; i++) { V w{i * 0.5, 1.0}; u = u + w; t += u.dot(w) / n; }
+    cout << u.x << " " << u.y << " " << t << endl;
+    // nested loops, entered in the middle of the inner ones
+    long long z = 0;
+    for (int i = 0; i < 70; i++) { P r{i, 0}; for (int j = 0; j < 70; j++) { r.b += j; for (int k = 0; k < 70; k++) { r.a = (r.a * 7 + k) % 101; if (k == 60 && j % 2) break; if (r.a == 13) continue; z += r.a; } } z += r.b; }
+    cout << z << endl;
+    // closures: one, then another in the same place
+    int step = 3;
+    auto f1 = [=](int x) { return x * step; };
+    auto f2 = [&](int x) { step = step % 7 + 1; return x - step; };
+    cout << apply(f1, n) << " " << apply(f2, n) << " " << apply(f1, 100) << " " << step << endl;
+    vector<int> v; string str;
+    for (int i = 0; i < n; i++) { v.push_back(i * 7919 % 10007); str += (char)('a' + i % 26); if (i % 5 == 4) { v.pop_back(); s += v.back(); } }
+    sort(v.begin(), v.end(), [](int x, int y) { return x > y; });
+    cout << v.size() << " " << v[0] << " " << v[v.size() - 1] << " " << str.size() << " " << str[n - 1] << " " << s << endl;
+    cout << fib(22) << " " << even(5001) << " " << early(4321) << " " << early(77777) << " " << floor(-2.5) + sqrt(16.0) + fabs(-1.5) << endl;
+    // goroutines in the middle of loops
+    channel<P> ch(4);
+    go [=] { for (int i = 0; i < 20000; i++) ch <- P{i, -i}; close(ch); }();
+    long long g = 0;
+    for (auto m : ch) g += m.a * 2 + m.b;
+    cout << g << endl;
+}
