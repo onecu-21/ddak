@@ -21,11 +21,11 @@
 
 - [ ] `thread`: 여러 CPU 코어를 쓰는 병렬 실행. 지금은 goroutine이 모두 OS 스레드 하나에서 돈다
 - [ ] `http` 서버: HTTPS, chunked 업로드
-- [ ] `sycl`: 큰 행렬 곱셈 빠르게. 지금은 이 PC에서 CPU(`np`)보다 느리다
+- [ ] `sycl`: 큰 행렬 곱셈 빠르게. 지금은 이 PC에서 CPU(`numddak`)보다 느리다
 - [ ] `sycl`: 실제 NVIDIA GPU에서 확인
 - [ ] `sycl`: 릴리스에 넣기. Intel 런타임을 GPL 프로그램과 함께 배포해도 되는지 먼저 확인
 - [ ] `sycl`: Windows
-- [ ] `np`: 파일로 저장하고 읽기(`.npy`)
+- [ ] `numddak`: 파일로 저장하고 읽기(`.npy`)
 
 ## 도구
 

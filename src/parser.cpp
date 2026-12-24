@@ -245,7 +245,7 @@ struct Parser {
         e->a = argList("}");
         return e;
     }
-    // What is in [ ]: an expression, or for arrays of np and sycl also slices and several of them
+    // What is in [ ]: an expression, or for arrays of numddak and sycl also slices and several of them
     ExprP index() {
         ExprP all;
         while (true) {

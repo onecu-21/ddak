@@ -1,5 +1,5 @@
-import np;
-import zeros, Array@np;
+import numddak as np;
+import zeros, Array@numddak;
 import os;
 
 struct Layer { np.Array w; np.Array b; };

@@ -1,10 +1,10 @@
-# 배열: np와 sycl
+# 배열: numddak와 sycl
 
-`np`는 NumPy처럼 쓰는 배열이고, `sycl`은 같은 배열을 GPU에서 돌린다. 둘은 함수와 문법이 같아서, `import` 한 줄만 바꾸면 GPU로 간다.
+`numddak`는 NumPy처럼 쓰는 배열이고, `sycl`은 같은 배열을 GPU에서 돌린다. 둘은 함수와 문법이 같아서, `import` 한 줄만 바꾸면 GPU로 간다.
 
 ```ddak
-import np;            // CPU
-// import sycl as np; // GPU
+import numddak as np; // CPU
+// import sycl as np;  // GPU
 
 int main() {
     np.Array a = {{1, 2, 3}, {4, 5, 6}};
@@ -43,7 +43,7 @@ int main() {
 ## 꺼내고 바꾸기
 
 ```ddak
-import np;
+import numddak as np;
 
 int main() {
     auto a = np.arange(12).reshape(3, 4);
@@ -74,14 +74,14 @@ NumPy와 다른 점: **잘라낸 배열과 `reshape`한 배열은 복사본이�
 |---|---|
 | `sycl.devices()` `sycl.device()` | 쓸 수 있는 장치들, 지금 쓰는 장치 |
 | `sycl.use("gpu")` `sycl.use("cpu")` `sycl.use("Arc")` | 장치 고르기. 이름의 일부도 된다. 배열을 만들기 전에 부른다 |
-| `a.get()` | `np` 배열로 가져오기. `np` 배열을 받는 `sycl` 함수는 알아서 옮긴다 |
+| `a.get()` | `numddak` 배열로 가져오기. `numddak` 배열을 받는 `sycl` 함수는 알아서 옮긴다 |
 | `sycl.sync()` | GPU가 하던 일을 마칠 때까지 기다리기. 시간을 잴 때 쓴다 |
 
 ### 속도
 
 Core Ultra 5 125H와 그 안의 Intel Arc GPU에서 잰 시간(ms, 5번 중 가장 빠른 것). `float32`.
 
-| | `np` | `sycl` | NumPy 2.2.4 |
+| | `numddak` | `sycl` | NumPy 2.2.4 |
 |---|---|---|---|
 | `a * b + a`, 2천만 개 | 28 | 7.3 | 24 |
 | `sin(a)`, 2천만 개 | 15 | 2.5 | 31 |
@@ -89,13 +89,13 @@ Core Ultra 5 125H와 그 안의 Intel Arc GPU에서 잰 시간(ms, 5번 중 가�
 | `matmul`, 1000×1000 | 22 | 79 | 5.2 |
 | 원소 100개 더하기 1000번 | 1.1 | 46 | 0.7 |
 
-빨라지는 것은 배열이 클 때다. 원소가 몇백 개뿐이면 GPU에 일을 시키는 시간이 더 걸려서 `np`가 빠르다. 원소를 하나씩 꺼내는 반복문도 GPU에서는 느리다. 행렬 곱셈은 아직 `np`가 더 빠르다.
+빨라지는 것은 배열이 클 때다. 원소가 몇백 개뿐이면 GPU에 일을 시키는 시간이 더 걸려서 `numddak`가 빠르다. 원소를 하나씩 꺼내는 반복문도 GPU에서는 느리다. 행렬 곱셈은 아직 `numddak`가 더 빠르다.
 
 `sort` `argsort` `cumsum` `unique` `inv` `det` `solve`는 `sycl`에서도 CPU로 가져와서 계산한다.
 
 ### 필요한 것
 
-`sycl`은 지금 Linux에서 소스로 빌드했을 때만 된다. 릴리스에는 아직 들어 있지 않다. `np`는 어디서나 된다.
+`sycl`은 지금 Linux에서 소스로 빌드했을 때만 된다. 릴리스에는 아직 들어 있지 않다. `numddak`는 어디서나 된다.
 
 - **Intel GPU:** Intel oneAPI의 컴파일러(`icpx`)와 GPU 드라이버(`libze-intel-gpu1`, `intel-opencl-icd`). `cmake`가 `icpx`를 찾으면 `sycl` 모듈도 같이 빌드한다.
 - **NVIDIA GPU:** `icpx`에는 NVIDIA용 부품이 없다. 대신 [intel/llvm의 nightly](https://github.com/intel/llvm/releases)와 CUDA로 빌드한다.

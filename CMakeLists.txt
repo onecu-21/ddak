@@ -24,7 +24,7 @@ else()
 endif()
 
 # Runtime: also linked into programs made by `ddak build`
-add_library(ddakrt STATIC src/port.cpp src/runtime.cpp src/bigint.cpp src/number.cpp src/sched.cpp src/vm.cpp src/builtins.cpp src/entry.cpp src/modules.cpp src/net.cpp src/np.cpp)
+add_library(ddakrt STATIC src/port.cpp src/runtime.cpp src/bigint.cpp src/number.cpp src/sched.cpp src/vm.cpp src/builtins.cpp src/entry.cpp src/modules.cpp src/net.cpp src/numddak.cpp)
 target_link_libraries(ddakrt PRIVATE PkgConfig::DEPS CURL::libcurl SQLite::SQLite3 ${CMAKE_DL_LIBS})
 if(WIN32)
   add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
@@ -77,7 +77,7 @@ set(DDAK_SYCL_TARGETS spir64 CACHE STRING "what the kernels of the sycl module a
 if(DDAK_SYCL_COMPILER)
   get_filename_component(SYCL_CXX "${DDAK_SYCL_COMPILER}" REALPATH BASE_DIR "${CMAKE_BINARY_DIR}")
   get_filename_component(SYCL_LIB "${DDAK_SYCL_COMPILER}/../../lib" ABSOLUTE)
-  # The arithmetic of np, NaN included; icpx alone would take shortcuts
+  # The arithmetic of numddak, NaN included; icpx alone would take shortcuts
   set(SYCL_FLAGS -ffp-contract=off)
   if(SYCL_CXX MATCHES "icpx")
     set(SYCL_FLAGS -fp-model=precise -static-intel)

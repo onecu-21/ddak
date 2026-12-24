@@ -1406,7 +1406,7 @@ struct Compiler {
                 F->top = std::max(F->top, b.r + 1);
                 return loadL(lval(e));
             }
-            case Ex::Slice: fail(e->pos, "a[1:3] 같은 슬라이스는 np와 sycl의 배열에만 쓸 수 있습니다");
+            case Ex::Slice: fail(e->pos, "a[1:3] 같은 슬라이스는 numddak와 sycl의 배열에만 쓸 수 있습니다");
             case Ex::Unary: return unary(e, dst);
             case Ex::Postfix: {
                 if (constRoot(e->a[0])) constError(e->a[0]);
@@ -1817,9 +1817,9 @@ struct Compiler {
         return arith(o, a, b, e->pos, dst);
     }
     static bool custom(Type* t) { return t->k == K::Struct || t->k == K::Enum || isNd(t); }
-    // ---------- arrays of np and sycl ----------
-    static bool isNd(Type* t) { return t && t->k == K::Native && (t->name == "np::Array" || t->name == "sycl::Array"); }
-    static std::string ndMod(Type* t) { return t->name.substr(0, t->name.size() - 5); }  // "np::"
+    // ---------- arrays of numddak and sycl ----------
+    static bool isNd(Type* t) { return t && t->k == K::Native && (t->name == "numddak::Array" || t->name == "sycl::Array"); }
+    static std::string ndMod(Type* t) { return t->name.substr(0, t->name.size() - 5); }  // "numddak::"
     static Type* leaf(Type* t) { while (t->k == K::Vector && t->name.empty()) t = t->elem; return t; }
     static bool toNd(Type* f) {  // numbers, vectors of them and arrays of the other module
         if (!f) return false;
@@ -1830,7 +1830,7 @@ struct Compiler {
     Val ndFrom(Val v, Type* to, Pos pos) {
         Type* f = v.t;
         at = pos;
-        if (isNd(f)) return callNat(ndMod(to) == "np::" ? "sycl::__tonp" : "sycl::__fromnp", {v.r}, to);
+        if (isNd(f)) return callNat(ndMod(to) == "numddak::" ? "sycl::__tonp" : "sycl::__fromnp", {v.r}, to);
         if (f->k == K::Vector) return callNat(ndMod(to) + "__fromvec", {v.r, constI(f->id, tInt, -1).r}, to);
         if (isNumber(f)) v = convert(v, tDouble, pos);
         if (v.t->k == K::Bool) return callNat(ndMod(to) + "__fromb", {v.r}, to);

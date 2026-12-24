@@ -304,15 +304,15 @@ const int OK = 0;
 }
 
 
-// np and sycl have the same functions, so that `import sycl as np;` moves a program to the GPU.
+// numddak and sycl have the same functions, so that `import sycl as np;` instead of `import numddak as np;` moves a program to the GPU.
 static std::string arrayPrelude(bool gpu) {
-    std::string s = gpu ? "import np;\n" : "";
+    std::string s = gpu ? "import numddak;\n" : "";
     s += "enum DType { default_type, float32, float64, int32, int64, bool8 };\nnative Array {\n"
          "    vector<int> shape; int ndim; long long size; string dtype; Array T;\n"
          "    Array reshape(int n); Array reshape__2(int n, int m); Array reshape__3(int n, int m, int k); Array reshape__4(vector<int> shape);\n"
          "    Array transpose(); Array transpose__2(vector<int> axes); Array flatten(); Array squeeze(); Array copy(); Array astype(DType t);\n"
          "    Array dot(Array b); void fill(Array v); double item(); vector<double> to_vector(); string to_string();\n";
-    s += gpu ? "    np::Array get();\n" : "    Array get();\n";
+    s += gpu ? "    numddak::Array get();\n" : "    Array get();\n";
     std::string f;
     for (std::string n : {"sum", "prod", "max", "min", "any", "all", "argmax", "argmin", "mean", "var", "std"}) {
         s += "    Array " + n + "(); Array " + n + "__2(int axis);\n";
@@ -345,7 +345,7 @@ Array stack(vector<Array> arrays, int axis);
 
 const char* modulePrelude(const std::string& n) {
     if (n == "curl") { static std::string c = curlPrelude(); return c.c_str(); }
-    if (n == "np") { static std::string c = arrayPrelude(false); return c.c_str(); }
+    if (n == "numddak") { static std::string c = arrayPrelude(false); return c.c_str(); }
     if (n == "sycl") { static std::string c = arrayPrelude(true); return c.c_str(); }
     auto it = preludes().find(n);
     return it == preludes().end() ? nullptr : it->second.c_str();

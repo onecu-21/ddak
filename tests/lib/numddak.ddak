@@ -1,4 +1,4 @@
-import np;
+import numddak as np;
 
 np.Array twice(np.Array x) { return x * 2; }
 

@@ -111,7 +111,7 @@ ND("use") {
     rtError(c, "'" + s + "'에 맞는 장치가 없습니다. 있는 장치: " + all);
 }
 ND("sync") { ex::q().wait_and_throw(); }
-// Between the np and the sycl module
+// Between the numddak and the sycl module
 ND("__fromnp") {
     Arr& x = arr(c, a[0]);
     if (!x.buf) { Arr y = x; a[0] = box(y); return; }

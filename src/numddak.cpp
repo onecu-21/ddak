@@ -1,4 +1,4 @@
-// np module: arrays on the CPU, with a few threads for the big ones.
+// numddak module: arrays on the CPU, with a few threads for the big ones.
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -82,6 +82,6 @@ template <class T, class F, class O> T reduce(int64_t n, T id, F f, O op) {
 }
 }  // namespace ex
 
-#define ND_MOD "np"
+#define ND_MOD "numddak"
 #include "nd.h"
-NATIVE("np::Array.get") {}  // the array itself; in the sycl module this copies from the GPU
+NATIVE("numddak::Array.get") {}  // the array itself; in the sycl module this copies from the GPU

@@ -1,5 +1,5 @@
-// N-dimensional arrays, shared by the np module (np.cpp, on the CPU) and the sycl module (sycl.cpp, on a GPU).
-// The includer defines ND_MOD ("np" or "sycl") and namespace ex, which runs loops:
+// N-dimensional arrays, shared by the numddak module (numddak.cpp, on the CPU) and the sycl module (sycl.cpp, on a GPU).
+// The includer defines ND_MOD ("numddak" or "sycl") and namespace ex, which runs loops:
 //   ex::enter(c, f)              runs a native function
 //   ex::alloc(bytes) / release   memory the loops can use
 //   ex::toHost, ex::toDev        copies

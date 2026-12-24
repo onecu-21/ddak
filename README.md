@@ -20,7 +20,7 @@ auto [text, err] = os.read("a.txt");
 if (err) cout << err << endl;
 ```
 
-자료구조, 생성자, 연산자 오버로딩, `switch`, 숫자 타입은 C++과 같다. 크기 제한이 없는 정수 `bigint`와, 정수와 실수를 오가는 `number`도 있다. 수학 함수는 `import math;`. NumPy 같은 배열은 `import np;`, 그것을 GPU에서 돌리려면 `import sycl as np;` ([docs/np.md](docs/np.md)). 예제는 [examples/dijkstra.ddak](examples/dijkstra.ddak).
+자료구조, 생성자, 연산자 오버로딩, `switch`, 숫자 타입은 C++과 같다. 크기 제한이 없는 정수 `bigint`와, 정수와 실수를 오가는 `number`도 있다. 수학 함수는 `import math;`. NumPy 같은 배열은 `import numddak as np;`, 그것을 GPU에서 돌리려면 `import sycl as np;` ([docs/numddak.md](docs/numddak.md)). 예제는 [examples/dijkstra.ddak](examples/dijkstra.ddak).
 
 모듈에서 필요한 것만 가져올 수도 있다. `import read@os;`를 하면 `os.read(...)` 대신 `read(...)`로 쓴다.
 
@@ -100,7 +100,7 @@ Zed: 명령 팔레트에서 `zed: install dev extension`을 고르고 이 저장
 | `src/compiler.cpp` | 타입 검사, 바이트코드 생성 |
 | `src/vm.cpp`, `sched.cpp`, `runtime.cpp` | VM, goroutine, 객체 |
 | `src/llvm.cpp` | 바이트코드 → LLVM (JIT, AOT) |
-| `src/nd.h`, `np.cpp`, `sycl.cpp` | 배열. CPU와 GPU가 같은 코드를 쓴다 |
+| `src/nd.h`, `numddak.cpp`, `sycl.cpp` | 배열. CPU와 GPU가 같은 코드를 쓴다 |
 | `src/builtins.cpp`, `modules.cpp`, `net.cpp`, `bigint.cpp`, `number.cpp` | 내장 함수, 모듈, 숫자 타입 |
 | `src/port.cpp` | Linux, macOS, Windows의 차이 |
 | `src/ffi.cpp`, `qt.cpp`, `gui.cpp`, `webview.cpp` | 필요할 때만 불러오는 플러그인 |
