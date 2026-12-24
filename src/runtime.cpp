@@ -11,6 +11,15 @@
 
 Program* gProg = nullptr;
 bool gRewind = false;
+void initGC() {
+    GC_set_all_interior_pointers(1);
+#ifdef __linux__
+    // Nothing in the data of LLVM and clang points to our objects, and looking through it takes longer than the rest
+    GC_register_has_static_roots_callback([](const char* lib, void*, size_t) -> int { return !lib || (!strstr(lib, "libLLVM") && !strstr(lib, "libclang")); });
+#endif
+    GC_INIT();
+    GC_expand_hp(16 << 20);  // short-lived objects would otherwise start a collection for every megabyte
+}
 void (*gJitHook)(Function*, int64_t) = nullptr;
 int gJitHeat = 1000;
 std::vector<std::string> gArgs;

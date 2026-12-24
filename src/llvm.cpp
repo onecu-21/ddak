@@ -6,6 +6,7 @@
 #include "port.h"
 #include <cstdlib>
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <unordered_map>
 #include <utility>
@@ -20,6 +21,13 @@
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Target/TargetMachine.h>
+#include <llvm/ADT/SetVector.h>
+#include <llvm/Transforms/InstCombine/InstCombine.h>
+#include <llvm/Transforms/Scalar/EarlyCSE.h>
+#include <llvm/Transforms/Scalar/GVN.h>
+#include <llvm/Transforms/Scalar/LICM.h>
+#include <llvm/Transforms/Scalar/SROA.h>
+#include <llvm/Transforms/Scalar/SimplifyCFG.h>
 #include <llvm/Transforms/Utils/BasicBlockUtils.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/Config/llvm-config.h>
@@ -41,6 +49,9 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// What a CALLV called so far; see Instr
+int64_t seenAt(const Instr& i) { return std::atomic_ref<int64_t>(const_cast<Instr&>(i).imm).load(std::memory_order_relaxed); }
+
 struct Gen {
     LLVMContext& X;
     Module& M;
@@ -48,7 +59,7 @@ struct Gen {
     IRBuilder<> B;
     IntegerType *i64, *i8;
     llvm::Type *f64, *ptr, *vd;
-    FunctionCallee callIdx, errFn;
+    FunctionCallee callIdx, errFn, newFn;
     GlobalVariable* table;
     std::vector<llvm::Function*> fns;     // i64 (Ctx*, registers, arguments...); null when not in this module
     MDNode *tHead, *tSlot, *tChar, *tCtx;  // kinds of memory that never overlap
@@ -60,6 +71,10 @@ struct Gen {
         ab.addAttribute(Attribute::NoReturn).addAttribute(Attribute::Cold);
         errFn = M.getOrInsertFunction("ddak_err", AttributeList().addFnAttributes(X, ab), vd, ptr, i64, i64, i64);
         table = new GlobalVariable(M, ArrayType::get(ptr, OP_COUNT), false, GlobalValue::ExternalLinkage, nullptr, "helperTable");
+        AttrBuilder nb(X), nr(X);
+        nb.addAttribute(Attribute::NoUnwind).addMemoryAttr(MemoryEffects::inaccessibleMemOnly());
+        nr.addAttribute(Attribute::NoAlias).addAttribute(Attribute::NonNull);
+        newFn = M.getOrInsertFunction("ddak_new", AttributeList().addFnAttributes(X, nb).addRetAttributes(X, nr), ptr, i64, i64);
         MDBuilder md(X);
         auto* root = md.createTBAARoot("ddak");
         auto kind = [&](const char* n) { auto* t = md.createTBAAScalarTypeNode(n, root); return md.createTBAAStructTagNode(t, t, 0); };
@@ -116,16 +131,24 @@ struct Gen {
         for (auto& i : F->code) switch (i.op) {
             case OP_ADDR: m(i.b); break;
             case OP_CALL: break;
-            case OP_CALLNAT: range(i.a, std::max(1, i.b)); break;
+            case OP_CALLNAT: if (!inlined(P->natives[i.imm])) range(i.a, std::max(1, i.b)); break;
             case OP_TRYNAT: range(i.a, std::max(1, i.b)); m(i.c); break;
-            case OP_CALLV: range(i.a, std::max(1, i.c)); m(i.b); break;
+            case OP_CALLV: break;
             case OP_SPAWN: range(i.a, i.c); m(i.b); break;
-            case OP_CLOSURE: case OP_NEWSTRUCT: case OP_NEWVEC: range(i.b, i.c); m(i.a); break;
+            case OP_NEWSTRUCT: if (!plainNew(i)) { range(i.b, i.c); m(i.a); } break;
+            case OP_CLOSURE: case OP_NEWVEC: range(i.b, i.c); m(i.a); break;
             case OP_SELECT: range(i.a, std::max(2, 2 * i.c)); break;
             case OP_VECGET: case OP_VECADDR: case OP_SGETC: case OP_SSETC: case OP_FIELD: case OP_FIELDADDR:
             case OP_GLOBAL: case OP_DIVI: case OP_MODI: case OP_DIVU: case OP_MODU: case OP_NULLCHK: break;
+            case OP_APPEND: if (!i.imm) { m(i.a); m(i.b); } break;
             case OP_PRINT: m(i.a); m(i.b < 0 ? -i.b - 1 : -1); break;
             case OP_ENDL: m(i.b < 0 ? -i.b - 1 : -1); break;
+            // Operands that a helper does not use are 0, which must not drag register 0 into memory
+            case OP_NORETURN: break;
+            case OP_CONSTS: case OP_DEFAULT: case OP_EOFCHK: case OP_NEWWG: case OP_NEWMUTEX: case OP_WATCH: case OP_TRACE: m(i.a); break;
+            case OP_COPY: if (!plainCopy(i)) { m(i.a); m(i.b); } break;
+            case OP_TOSTR: case OP_BOX: case OP_ITERMAP: case OP_JSON2T: case OP_T2JSON: case OP_NEWCHAN: case OP_SEND: case OP_READ:
+            case OP_EXAMPLE: m(i.a); m(i.b); break;
             default: if (i.op >= OP_FIRST_HELPER) { m(i.a); m(i.b); m(i.c); }
         }
     }
@@ -181,19 +204,54 @@ struct Gen {
                                  : (int)r < F->nparams ? (Value*)L->getArg(2 + r) : B.getInt64(0);
             B.CreateStore(v, loc[r]);
         } else if (from < 0 && (int)r < F->nparams) store(L->getArg(2 + r), slot(r), tSlot);
+        // Entering a function in the middle of an inner loop would give the loops around it two entries, and LLVM
+        // optimizes only loops with one. So the code that runs until the inner loop is left, and then until the next
+        // one around it is, are copies of their own.
+        // The first turn of the loop is apart as well: its objects come from the VM, those of later turns from here.
+        copies.clear();
+        std::vector<int64_t> todo{std::max<int64_t>(from, 0)};
+        firstTurn = from;
+        if (from >= 0) {
+            auto turn = copy(from);
+            copies.clear();
+            body(from, turn, true, todo);
+        }
+        for (size_t c = 0; c < todo.size(); c++) body(todo[c], copy(todo[c]), from < 0 && c == 0, todo);
+        EliminateUnreachableBlocks(*L);
+    }
+    int64_t firstTurn = -1;
+    std::map<int64_t, std::vector<BasicBlock*>> copies;  // by where they start: the block of each jump target
+    std::vector<BasicBlock*>& copy(int64_t start) {
+        auto& bb = copies[start];
+        if (!bb.empty()) return bb;
+        bb.resize(F->code.size() + 1);
+        bb[start] = BasicBlock::Create(X, "", L);
+        for (auto& i : F->code) if ((i.op == OP_JMP || i.op == OP_JZ || i.op == OP_JNZ) && i.imm >= start && !bb[i.imm]) bb[i.imm] = BasicBlock::Create(X, "", L);
+        return bb;
+    }
+    // Jumps to before the start go to the copy that starts there
+    void body(int64_t start, std::vector<BasicBlock*> bb, bool first, std::vector<int64_t>& todo) {
         size_t n = F->code.size();
-        std::vector<BasicBlock*> bb(n + 1);
-        for (auto& i : F->code) if (i.op == OP_JMP || i.op == OP_JZ || i.op == OP_JNZ) if (!bb[i.imm]) bb[i.imm] = BasicBlock::Create(X, "", L);
-        bool open = from < 0;
-        if (!open) B.CreateBr(bb[from]);
-        for (size_t k = 0; k < n; k++) {
+        for (size_t k = start; k < n; k++) {
+            auto& i = F->code[k];
+            if ((i.op != OP_JMP && i.op != OP_JZ && i.op != OP_JNZ) || i.imm >= start || bb[i.imm]) continue;
+            if (std::find(todo.begin(), todo.end(), i.imm) == todo.end()) todo.push_back(i.imm);
+            bb[i.imm] = copy(i.imm)[i.imm];
+        }
+        BasicBlock* again = bb[start];
+        if (first && start == firstTurn) again = copy(start)[start];
+        if (first) B.CreateBr(bb[start]);
+        bool open = false;
+        for (size_t k = start; k < n; k++) {
             if (bb[k]) { if (open) B.CreateBr(bb[k]); B.SetInsertPoint(bb[k]); open = true; }
             else if (!open) continue;
+            auto* here = bb[start];
+            bb[start] = again;  // for the jump back
             open = instr(F->code[k], bb, k);
+            bb[start] = here;
         }
         if (bb[n]) { if (open) B.CreateBr(bb[n]); B.SetInsertPoint(bb[n]); open = true; }
         if (open) ret();
-        EliminateUnreachableBlocks(*L);
     }
     void ret() {
         if (L->getReturnType()->isVoidTy()) { store(get(0), slot(0), tSlot); B.CreateRetVoid(); }
@@ -262,6 +320,27 @@ struct Gen {
             case OP_LEN: set(i.a, field(getP(i.b), i.imm, i64, tHead)); break;
             case OP_RET: ret(); return false;
             case OP_CALL: call(i); break;
+            case OP_CALLV: callClosure(i); break;
+            case OP_NEWSTRUCT:
+                if (plainNew(i)) {
+                    std::vector<Value*> v;
+                    for (size_t n = 0; n < P->types[i.imm]->fields.size(); n++) v.push_back((int)n < i.c ? get(i.b + (int)n) : B.getInt64(0));
+                    set(i.a, newObject(i.imm, v));
+                } else helper(i);
+                break;
+            case OP_COPY:
+                if (plainCopy(i)) {
+                    Value* from = getP(i.b);
+                    std::vector<Value*> v;
+                    for (size_t n = 0; n < P->types[i.imm]->fields.size(); n++) v.push_back(load(at(from, offsetof(StructObj, f) + 8 * n), tSlot));
+                    set(i.a, newObject(i.imm, v));
+                } else helper(i);
+                break;
+            case OP_CALLNAT: if (inlined(P->natives[i.imm])) native(i); else helper(i); break;
+            case OP_APPEND:
+                if (i.imm) pushChar(i, i.a, i.b);
+                else helper(i);
+                break;
             case OP_GLOBAL: set(i.a, B.CreateConstInBoundsGEP1_64(i64, field(C, offsetof(Ctx, globals), ptr, tCtx), i.imm)); break;
             case OP_DIVI: case OP_MODI: {
                 Value *x = get(i.b), *y = get(i.c), *z = B.getInt64(0);
@@ -303,21 +382,158 @@ struct Gen {
                 else store(B.CreateTrunc(get(i.c), i8), p, tChar);
                 break;
             }
-            default: {
-                where(i);
-                Value* h = B.CreateLoad(ptr, B.CreateConstInBoundsGEP2_64(table->getValueType(), table, 0, i.op));
-                B.CreateCall(FunctionType::get(vd, {ptr, ptr, i64, i64, i64, i64}, false), h,
-                             {C, R, B.getInt64(i.a), B.getInt64(i.b), B.getInt64(i.c), B.getInt64(i.imm)});
-            }
+            default: helper(i);
         }
         (void)k;
         return true;
+    }
+    // Objects whose fields are plain values are made here, where removeObjects can see them
+    static bool zeroDefault(::Type* t) {
+        return !t->isObj() && t->k != K::Stream && t->k != K::Channel && t->k != K::WaitGroup && t->k != K::Mutex && t->k != K::Json;
+    }
+    bool plainNew(const Instr& i) {
+        ::Type* t = P->types[i.imm];
+        if (t->k != K::Struct || (i.b >= 0 && t->rawFn >= 0) || t->fields.size() > 16) return false;
+        for (size_t n = std::max(i.c, 0); n < t->fields.size(); n++) if (!zeroDefault(t->fields[n])) return false;
+        return true;
+    }
+    bool plainCopy(const Instr& i) {
+        ::Type* t = P->types[i.imm];
+        if (t->k != K::Struct || t->fields.size() > 16) return false;
+        for (auto* f : t->fields) if (f->isObj()) return false;
+        return true;
+    }
+    Value* newObject(int64_t type, const std::vector<Value*>& fields) {
+        Value* o = B.CreateCall(newFn, {B.getInt64(type), B.getInt64(1 + std::max<size_t>(1, fields.size()))});
+        for (size_t n = 0; n < fields.size(); n++) store(fields[n], at(o, offsetof(StructObj, f) + 8 * n), tSlot);
+        return o;
+    }
+    void helper(const Instr& i) {
+        where(i);
+        Value* h = B.CreateLoad(ptr, B.CreateConstInBoundsGEP2_64(table->getValueType(), table, 0, i.op));
+        B.CreateCall(FunctionType::get(vd, {ptr, ptr, i64, i64, i64, i64}, false), h,
+                     {C, R, B.getInt64(i.a), B.getInt64(i.b), B.getInt64(i.c), B.getInt64(i.imm)});
+    }
+    void toSlot(int r) { if (!mem[r]) store(get(r), slot(r), tSlot); }
+    void fromSlot(int r) { if (!mem[r]) set(r, load(slot(r), tSlot)); }
+
+    // ---------- natives that are mostly a few instructions ----------
+    static bool inlined(const std::string& n) {
+        for (auto* s : {"math.sqrt", "math.fabs", "math.floor", "math.ceil", "vector.push_back", "vector.pop_back", "vector.back", "vector.front",
+                        "string.push_back"}) if (n == s) return true;
+        return false;
+    }
+    // if (ok) fast(); else slow();
+    template <class A, class Z> void either(Value* ok, A fast, Z slow) {
+        auto* f = BasicBlock::Create(X, "", L);
+        auto* s = BasicBlock::Create(X, "", L);
+        auto* done = BasicBlock::Create(X, "", L);
+        B.CreateCondBr(ok, f, s, MDBuilder(X).createBranchWeights(1000, 1));
+        B.SetInsertPoint(f);
+        fast();
+        B.CreateBr(done);
+        B.SetInsertPoint(s);
+        slow();
+        B.CreateBr(done);
+        B.SetInsertPoint(done);
+    }
+    Value* at(Value* p, int64_t off) { return B.CreateConstInBoundsGEP1_64(i8, p, off); }
+    void native(const Instr& i) {
+        const std::string& n = P->natives[i.imm];
+        if (n.rfind("math.", 0) == 0) {
+            auto id = n == "math.sqrt" ? Intrinsic::sqrt : n == "math.fabs" ? Intrinsic::fabs : n == "math.floor" ? Intrinsic::floor : Intrinsic::ceil;
+            set(i.a, B.CreateUnaryIntrinsic(id, getF(i.a)));
+            return;
+        }
+        if (n == "string.push_back") { pushChar(i, i.a, i.a + 1); return; }
+        bool push = n == "vector.push_back";
+        Value *v = getP(i.a), *len = field(v, offsetof(Vec, len), i64, tHead);
+        either(push ? B.CreateICmpNE(len, field(v, offsetof(Vec, cap), i64, tHead)) : B.CreateICmpNE(len, B.getInt64(0)), [&] {
+            auto data = [&] { return field(v, offsetof(Vec, data), ptr, tHead); };
+            Value* last = push ? nullptr : B.CreateSub(len, B.getInt64(1));
+            if (push) {
+                store(get(i.a + 1), B.CreateInBoundsGEP(i64, data(), len), tSlot);
+                store(B.CreateAdd(len, B.getInt64(1)), at(v, offsetof(Vec, len)), tHead);
+            } else if (n == "vector.pop_back") store(last, at(v, offsetof(Vec, len)), tHead);
+            else set(i.a, load(n == "vector.front" ? data() : B.CreateInBoundsGEP(i64, data(), last), tSlot));
+        }, [&] {
+            for (int k = 0; k < i.b; k++) toSlot(i.a + k);
+            helper(i);
+            fromSlot(i.a);
+        });
+    }
+    void pushChar(const Instr& i, int s, int ch) {
+        Value *p = getP(s), *len = field(p, offsetof(Str, len), i64, tHead);
+        either(B.CreateICmpSLT(len, field(p, offsetof(Str, cap), i64, tHead)), [&] {
+            Value *data = field(p, offsetof(Str, data), ptr, tHead), *n = B.CreateAdd(len, B.getInt64(1));
+            store(B.CreateTrunc(get(ch), i8), B.CreateInBoundsGEP(i8, data, len), tChar);
+            store(B.getInt8(0), B.CreateInBoundsGEP(i8, data, n), tChar);
+            store(n, at(p, offsetof(Str, len)), tHead);
+        }, [&] { toSlot(s); toSlot(ch); helper(i); });
+    }
+
+    // ---------- calls ----------
+    // How many registers t and what it calls take, or a lot
+    std::unordered_map<::Function*, int> extents;
+    int extent(::Function* t, int depth) {
+        constexpr int lots = 1000000;
+        if (auto it = extents.find(t); it != extents.end()) return it->second;
+        if (depth > 6) return lots;  // also ends recursion
+        int e = t->nregs;
+        for (auto& i : t->code) {
+            if (i.op == OP_CALLV || i.op == OP_SPAWN || (i.op == OP_CALL && P->funcs[i.imm]->memo)) e = lots;
+            else if (i.op == OP_CALL) e = std::max(e, std::min(lots, i.a + extent(P->funcs[i.imm], depth + 1)));
+            if (e > 40) { e = lots; break; }
+        }
+        if (e < lots || !depth) extents[t] = e;
+        return e;
+    }
+    // There is room for the registers and the stack of t
+    // A small function that calls nothing big fits into what its caller has left over, so there is nothing to check.
+    Value* room(::Function* t, Value* args) {
+        if (extent(t, 0) <= 40) return B.getTrue();
+        Value* end = B.CreateConstInBoundsGEP1_64(i64, args, t->nregs + 80);
+        Value* sp = B.CreateIntrinsic(Intrinsic::frameaddress, {ptr}, {B.getInt32(0)});
+        return B.CreateAnd(B.CreateICmpULE(end, field(C, offsetof(Ctx, regsEnd), ptr, tCtx)),
+                           B.CreateICmpUGE(sp, field(C, offsetof(Ctx, stackLimit), ptr, tCtx)));
+    }
+    // A call that always reached the same function so far is taken to do so again, which lets LLVM inline it.
+    void callClosure(const Instr& i) {
+        auto slow = [&] {
+            for (int k = 0; k < i.c; k++) toSlot(i.a + k);
+            toSlot(i.b);
+            helper(i);
+            fromSlot(i.a);
+        };
+        int64_t seen = seenAt(i);
+        if (seen <= 0 || !fns[seen - 1] || P->funcs[seen - 1]->memo) { slow(); return; }
+        ::Function* t = P->funcs[seen - 1];
+        auto* is = BasicBlock::Create(X, "", L);
+        auto* no = BasicBlock::Create(X, "", L);
+        auto* done = BasicBlock::Create(X, "", L);
+        auto* some = BasicBlock::Create(X, "", L);
+        MDNode* often = MDBuilder(X).createBranchWeights(1000, 1);
+        Value *k = getP(i.b), *args = slot(i.a);
+        B.CreateCondBr(B.CreateIsNotNull(k), some, no, often);
+        B.SetInsertPoint(some);
+        Value* same = B.CreateICmpEQ(field(k, offsetof(Closure, fn), i64, tHead), B.getInt64((uint64_t)(uintptr_t)t));
+        B.CreateCondBr(B.CreateAnd(same, room(t, args)), is, no, often);
+        B.SetInsertPoint(is);
+        std::vector<Value*> v{C, args};
+        for (int n = 0; n < t->nparams; n++)
+            v.push_back(n < i.c ? get(i.a + n) : field(k, offsetof(Closure, caps) + 8 * (n - i.c), i64, tHead));
+        set(i.a, B.CreateCall(fns[seen - 1], v));
+        B.CreateBr(done);
+        B.SetInsertPoint(no);
+        slow();
+        B.CreateBr(done);
+        B.SetInsertPoint(done);
     }
     void call(const Instr& i) {
         ::Function* t = P->funcs[i.imm];
         Value* args = slot(i.a);
         // Through memory: the slots of the arguments are free, whether or not these registers live there
-        auto spill = [&] { for (int k = 0; k < t->nparams; k++) if (!mem[i.a + k]) store(get(i.a + k), slot(i.a + k), tSlot); };
+        auto spill = [&] { for (int k = 0; k < t->nparams; k++) toSlot(i.a + k); };
         auto viaRuntime = [&] {
             where(i);
             spill();
@@ -336,10 +552,7 @@ struct Gen {
             l->setAlignment(Align(8));
             code = l;
         }
-        Value* end = B.CreateConstInBoundsGEP1_64(i64, args, t->nregs + 80);
-        Value* sp = B.CreateIntrinsic(Intrinsic::frameaddress, {ptr}, {B.getInt32(0)});
-        Value* ok = B.CreateAnd(B.CreateICmpULE(end, field(C, offsetof(Ctx, regsEnd), ptr, tCtx)),
-                                B.CreateICmpUGE(sp, field(C, offsetof(Ctx, stackLimit), ptr, tCtx)));
+        Value* ok = room(t, args);
         if (code) ok = B.CreateAnd(ok, B.CreateIsNotNull(code));
         MDBuilder md(X);
         B.CreateCondBr(ok, fast, slow, md.createBranchWeights(1000, 1));
@@ -366,12 +579,137 @@ struct Gen {
     }
 };
 
+// ---------- escape analysis ----------
+// Objects that nothing outside of a function gets to see need not be on the heap: their fields become plain values.
+// A web is a set of values that point to one of some new objects: the calls of ddak_new, and the phis and casts that
+// carry them. When all its uses are loads, stores and comparisons with null, and when making one of the objects means
+// that the others are not needed any more, a single piece of the stack does for all of them.
+struct RemoveObjects : PassInfoMixin<RemoveObjects> {
+    static bool isNew(Value* v) {
+        auto* c = dyn_cast<CallInst>(v);
+        return c && c->getCalledFunction() && c->getCalledFunction()->getName() == "ddak_new";
+    }
+    struct Web {
+        SetVector<Instruction*> all;  // whole pointers
+        std::vector<CallInst*> news;
+        std::vector<Instruction*> nullTests;
+        DenseMap<Instruction*, std::vector<Instruction*>> uses;
+        int64_t slots = 0;
+    };
+    // What a pointer into the object is used for; false when it gets away
+    static bool insideUses(Instruction* p, std::vector<Instruction*>& uses) {
+        for (auto& u : p->uses()) {
+            auto* i = cast<Instruction>(u.getUser());
+            if (isa<LoadInst>(i) || (isa<StoreInst>(i) && u.getOperandNo() == 1)) uses.push_back(i);
+            else if (auto* g = dyn_cast<GetElementPtrInst>(i); g && u.getOperandNo() == 0 && g->hasAllConstantIndices()) {
+                uses.push_back(i);
+                if (!insideUses(i, uses)) return false;
+            } else return false;
+        }
+        return true;
+    }
+    static bool grow(Web& w, Instruction* first) {
+        w.all.insert(first);
+        for (size_t k = 0; k < w.all.size(); k++) {
+            auto* v = w.all[k];
+            if (w.all.size() > 200) return false;
+            if (isNew(v)) {
+                w.news.push_back(cast<CallInst>(v));
+                w.slots = std::max(w.slots, cast<ConstantInt>(v->getOperand(1))->getSExtValue());
+            } else for (Value* o : v->operands()) {  // a phi or a cast: all it may be has to belong here
+                auto* i = dyn_cast<Instruction>(o);
+                if (!i || !(isNew(i) || isa<PHINode, IntToPtrInst, PtrToIntInst>(i))) return false;
+                w.all.insert(i);
+            }
+            auto& uses = w.uses[v];
+            for (auto& u : v->uses()) {
+                auto* i = cast<Instruction>(u.getUser());
+                if (isa<PHINode, IntToPtrInst, PtrToIntInst>(i)) { w.all.insert(i); uses.push_back(i); }
+                else if (auto* c = dyn_cast<ICmpInst>(i); c && c->isEquality() && isa<Constant>(c->getOperand(1)) && cast<Constant>(c->getOperand(1))->isNullValue())
+                    w.nullTests.push_back(i);
+                else if (isa<LoadInst>(i) || (isa<StoreInst>(i) && u.getOperandNo() == 1)) uses.push_back(i);
+                else if (auto* g = dyn_cast<GetElementPtrInst>(i); g && u.getOperandNo() == 0 && g->hasAllConstantIndices()) {
+                    uses.push_back(i);
+                    if (!insideUses(i, uses)) return false;
+                } else return false;
+            }
+        }
+        return true;
+    }
+    // Whether v, as it is when `made` runs, may be used after that
+    static bool usedAfter(Instruction* v, CallInst* made, const std::vector<Instruction*>& uses) {
+        DenseMap<BasicBlock*, std::vector<Instruction*>> in;
+        for (auto* u : uses) {
+            if (auto* phi = dyn_cast<PHINode>(u)) {  // used at the end of the block it comes from
+                for (unsigned k = 0; k < phi->getNumIncomingValues(); k++) if (phi->getIncomingValue(k) == v) in[phi->getIncomingBlock(k)].push_back(nullptr);
+            } else in[u->getParent()].push_back(u);
+        }
+        SmallPtrSet<BasicBlock*, 32> seen;
+        SmallVector<BasicBlock*, 32> todo;
+        auto* home = made->getParent();
+        // The rest of the block of `made`
+        bool defined = v->getParent() == home && made->comesBefore(v);
+        for (auto* u : in.lookup(home)) if (!defined && (!u || made->comesBefore(u))) return true;
+        if (!defined) for (auto* s : successors(home)) todo.push_back(s);
+        while (!todo.empty()) {
+            auto* b = todo.pop_back_val();
+            if (!seen.insert(b).second) continue;
+            bool here = b == v->getParent();
+            for (auto* u : in.lookup(b)) if (!here || (u && !isa<PHINode>(v) && u->comesBefore(v))) return true;
+            if (!here) for (auto* s : successors(b)) todo.push_back(s);
+        }
+        return false;
+    }
+    PreservedAnalyses run(llvm::Function& F, FunctionAnalysisManager&) {
+        std::vector<Instruction*> news;
+        for (auto& b : F) for (auto& i : b) if (isNew(&i)) news.push_back(&i);
+        SmallPtrSet<Instruction*, 16> done;
+        bool changed = false;
+        for (auto* n : news) {
+            if (done.count(n)) continue;
+            Web w;
+            bool ok = grow(w, n);
+            for (auto* m : w.news) done.insert(m);
+            for (auto* made : w.news) for (auto* v : w.all) if (ok && v != made && usedAfter(v, made, w.uses[v])) ok = false;
+            if (!ok) continue;
+            changed = true;
+            IRBuilder<> B(&*F.getEntryBlock().getFirstInsertionPt());
+            Value* mem = B.CreateAlloca(ArrayType::get(B.getInt64Ty(), w.slots));
+            Value* asInt = B.CreatePtrToInt(mem, B.getInt64Ty());
+            for (auto* t : w.nullTests) {
+                t->replaceAllUsesWith(B.getInt1(cast<ICmpInst>(t)->getPredicate() == ICmpInst::ICMP_NE));
+                t->eraseFromParent();
+            }
+            for (auto* v : w.all) v->replaceAllUsesWith(v->getType()->isPointerTy() ? mem : asInt);
+            for (auto* v : w.all) v->eraseFromParent();
+        }
+        return changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+    }
+};
+
 void optimize(Module& M, TargetMachine* TM) {
     LoopAnalysisManager LAM;
     FunctionAnalysisManager FAM;
     CGSCCAnalysisManager CAM;
     ModuleAnalysisManager MAM;
     PassBuilder PB(TM);
+    auto objects = [](ModulePassManager& MPM) {
+        FunctionPassManager F;
+        F.addPass(RemoveObjects());
+        F.addPass(SROAPass(SROAOptions::ModifyCFG));
+        F.addPass(EarlyCSEPass(true));
+        F.addPass(InstCombinePass());
+        F.addPass(SimplifyCFGPass());
+        F.addPass(createFunctionToLoopPassAdaptor(LICMPass(LICMOptions()), true));
+        F.addPass(GVNPass());
+        MPM.addPass(createModuleToFunctionPassAdaptor(std::move(F)));
+    };
+    if (auto* f = M.getFunction("ddak_new"); f && !f->use_empty())
+#if LLVM_VERSION_MAJOR >= 20
+        PB.registerOptimizerEarlyEPCallback([=](ModulePassManager& MPM, OptimizationLevel, ThinOrFullLTOPhase) { objects(MPM); });
+#else
+        PB.registerOptimizerEarlyEPCallback([=](ModulePassManager& MPM, OptimizationLevel) { objects(MPM); });
+#endif
     PB.registerModuleAnalyses(MAM);
     PB.registerCGSCCAnalyses(CAM);
     PB.registerFunctionAnalyses(FAM);
@@ -425,14 +763,15 @@ struct Jit {
         in[root] = true;
         size_t total = gProg->funcs[root]->code.size();
         for (size_t k = 0; k < v.size(); k++) for (auto& i : gProg->funcs[v[k]]->code) {
-            if (i.op != OP_CALL || in[i.imm]) continue;
-            auto* t = gProg->funcs[i.imm];
+            int64_t to = i.op == OP_CALL ? i.imm : i.op == OP_CALLV ? seenAt(i) - 1 : -1;
+            if (to < 0 || in[to]) continue;
+            auto* t = gProg->funcs[to];
             size_t n = t->code.size();
             bool hot = t->heat.load(std::memory_order_relaxed) >= gJitHeat / 4 && !t->native.load(std::memory_order_relaxed);
             if (t->memo || (n > 60 && !hot) || total + n > 6000) continue;
-            in[i.imm] = true;
+            in[to] = true;
             total += n;
-            v.push_back((int)i.imm);
+            v.push_back((int)to);
         }
         return v;
     }
@@ -510,7 +849,12 @@ void askWorker(::Function* f, int64_t pc) {
         started = true;
         llvm::thread(std::optional<unsigned>(16u << 20), worker).detach();  // LLVM needs more stack than macOS gives a thread
     }
-    { std::lock_guard l(queueLock); queue.push_back({f, pc}); }
+    {
+        std::lock_guard l(queueLock);
+        // What is running now matters most. A loop asked for earlier in the same function is probably over.
+        std::erase_if(queue, [&](const Request& r) { return r.f == f && (r.pc >= 0) == (pc >= 0); });
+        queue.push_front({f, pc});
+    }
     queueReady.notify_one();
 }
 

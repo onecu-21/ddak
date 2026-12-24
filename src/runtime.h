@@ -124,6 +124,7 @@ struct Instr {
     int32_t a = 0, b = 0, c = 0;
     int64_t imm = 0;
     int32_t line = 0, file = 0;
+    // CALLV while the VM runs: imm is 0, 1 + the index of the one function called here so far, or -1 for several
 };
 
 struct Ctx;
@@ -149,7 +150,10 @@ struct Function {
     std::atomic<LoopEntry*> loops{nullptr};  // compiled code that takes over in the middle of a call
     std::atomic<int> heat{0};                // calls, and the turns of its loops
     bool queued = false;                     // the JIT was asked for it
+    bool seen = false;                       // called
+    bool again = false;                      // called more than once
     MemoCache* cache = nullptr;
+    int id = 0;                          // index in Program::funcs
 };
 
 struct Program {
@@ -178,6 +182,8 @@ struct Ctx {
     int64_t line = 0, file = 0;
     Slot* spare = nullptr;
     int64_t spareSize = 0;
+    Slot* callbackRegs = nullptr;  // kept by callClosure for its next call
+    int64_t callbackSize = 0;
     bool catching = false;  // inside a native called through `auto [v, err] = ...`
 };
 struct DdakError { std::string msg; };  // thrown by rtError while catching; never crosses Ddak frames
@@ -195,6 +201,7 @@ extern std::vector<std::string> gArgs;
 void ddakCall(Ctx* c, Function* f, Slot* args);
 void vmRun(Ctx* c, Function* f, Slot* R);
 Slot callClosure(Ctx* c, Slot clo, const std::vector<Slot>& args);  // from native code
+void initGC();
 void initProgram(Program* p);
 int runProgram(Program* p, bool runExamples);
 

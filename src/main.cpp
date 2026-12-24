@@ -35,8 +35,7 @@ static void usage() {
                  "ddak --version                    버전\n";
 }
 int main(int argc, char** argv) {
-    GC_set_all_interior_pointers(1);
-    GC_INIT();
+    initGC();
     initConsole();
     if (argc > 1) if (std::string a = argv[1]; a == "add" || a == "remove" || a == "list") return moduleCommand({argv + 1, argv + argc});
     bool jit = true, rewind = false, check = false, build = false, examples = false;
