@@ -1,0 +1,85 @@
+import json, math as m, os.path@python;
+import Counter as Bag, OrderedDict@collections@python;
+import Fraction@fractions@python;
+import time;
+
+struct Point { int x; string name; };
+struct Holder { python.Value v = python.eval("[]"); void add(int x) { v.append(x); } };
+
+python.Value half(python.Value x) { return x ? x / 2 : x; }
+
+int main() {
+    // calls, named arguments, attributes
+    cout << m.sqrt(2) << " " << m.floor(3.7) << " " << os.path.basename("/a/b.c") << endl;
+    cout << json.dumps({{"k", "값"}, {"n", {1, 2.5, true, nullptr}}}, ensure_ascii = false, indent = 1) << endl;
+    json.dumps.note = "메모";
+    cout << json.dumps.note << endl;
+
+    // operators
+    auto x = m.floor(3.7);
+    cout << x + 1 << " " << 10 - x << " " << x / 2 << " " << -x << " " << (x & 1) << " " << (1 << x) << " " << x % 2 << endl;
+    x += 5; x++; ++x; x -= 2;
+    cout << x << (x > 3 && x != nullptr) << (x == 8) << !x << endl;
+    cout << half(5) << half(0) << " " << Fraction(1, 3) + 1 << endl;
+
+    // items and slices
+    auto l = python.eval("list(range(10))");
+    cout << l[2:5] << l[-1] << l[::3] << endl;
+    l[0] = "안녕"; l[1:3] = {7}; l.append(Point{1, "p"}); l[1] *= 2;
+    cout << l << endl;
+    auto d = python.eval("{(1, 2): 'pair'}");
+    d["a"] = {1, 2};
+    cout << d[1, 2] << d["a"][1] << endl;
+
+    // to Ddak
+    int n = l[1]; double pi = m.pi; string s = python.eval("'글' * 2"); bool b = python.eval("[]");
+    cout << n << " " << pi << " " << s << " " << b << endl;
+    vector<int> v = python.eval("sorted")({3, 1, 2}, reverse = true);
+    map<string, double> mm = python.eval("{'a': 1, 'b': 2.5}");
+    set<string> names = python.eval("{'z', 'y'}");
+    vector<vector<int>> vv = python.eval("((1,), (2, 3))");
+    pair<int, string> p = python.eval("(1, 'x')");
+    Point q = python.eval("{'x': 5, 'name': 'kim'}");
+    bigint big = python.eval("2 ** 100");
+    cout << v << mm << names << vv << p.first << p.second << q.name << q.x << endl;
+    cout << big << " " << python.eval("lambda x: x * 2")(big) << " " << to_string(python.eval("(1, None)")) << endl;
+    vector<python.Value> mixed = {3, "a", 2.5, nullptr};
+    cout << mixed << (mixed == mixed) << endl;
+
+    // loops
+    for (auto [letter, count] : Bag("abracadabra").most_common(2)) cout << letter << count << " ";
+    for (auto i : python.eval("range(5)")) { if (i == 1) continue; if (i == 4) break; cout << i; }
+    cout << endl;
+
+    // errors
+    auto [r, err] = json.loads("{");
+    cout << (err != nullptr) << endl;
+    auto [one, two, err2] = python.eval("(1, 'two')");
+    cout << one << two << err2 << endl;
+    auto [y, err3] = python.eval("1 / 0");
+    cout << err3 << endl;
+    auto [err4] = python.eval("int")("x");
+    cout << err4 << endl;
+    auto [a1, a2, err5] = python.eval("(1, 2, 3)");
+    cout << err5 << endl;
+    auto [small, err6] = (int)python.eval("2 ** 40");
+    cout << err6 << endl;
+
+    // code of Python, whose output comes in order
+    python.exec("def hello(who, *, times = 1):\n    print('hello', who)\n    return who * times");
+    cout << "before" << endl;
+    cout << python.eval("hello")("ab", times = 3) << endl;
+    python.exec("import threading\nseen = []\nthreading.Thread(target = lambda: seen.append(1)).start()\nimport atexit\natexit.register(print, 'end')");
+    time.sleep(50);
+    cout << python.eval("seen") << endl;
+
+    Holder h;
+    h.add(3);
+    channel<string> ch;
+    for (i : 1 -> 3) go [=] { ch <- to_string(h.v[0] * i); }();
+    int sum = 0;
+    for (3) sum += stoi(<-ch);
+    cout << h.v << sum << endl;
+    for (int i = 0; i < 20000; i++) x = python.Value(i) + 1;
+    cout << x << OrderedDict() << endl;
+}

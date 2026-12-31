@@ -96,6 +96,11 @@ C++ 스타일 문법의 인터프리터 언어. 헤더 없음.
 - [확정] 내가 만든 모듈도 `import 이름;`. `ddak add 파일|폴더|주인/저장소`로 추가하고 `ddak list`, `ddak remove 이름`
   - [제안] 찾는 순서: 내장 모듈, 이 파일의 폴더부터 위로 올라가며 `modules/`, `~/.ddak/modules/`
   - [제안] 모듈은 `이름.ddak`이거나, `이름.ddak`이나 `main.ddak`이 든 폴더. 에러가 있으면 추가하지 않음
+- [확정] Python 모듈: `import torch@python;`, `import DataFrame@pandas@python;` (`from pandas import DataFrame`). CPython을 프로그램 안에서 실행함. 설명은 `docs/python.md`
+  - [제안] 별칭은 `import numpy as np@python;`, 이름이 하나면 `import numpy@python as np;`도 됨. `*`는 안 됨
+  - [제안] Python 값의 타입은 `python.Value` 하나. Ddak 타입과는 양쪽으로 자동 변환. `/`는 Python처럼 실수 나눗셈
+  - [제안] Python 예외는 `err`로. `auto [이름, err]`에서 마지막은 언제나 에러
+  - [제안] Python은 빌드에 필요 없음. 실행할 때 `DDAK_PYTHON`, `python3`, `python` 순서로 찾아 그 라이브러리를 엶
 - [제안] 전이되지 않음, 순환 import 허용, 숨길 것은 `private`
 
 ## C/C++ 연동 [확정: 지원]

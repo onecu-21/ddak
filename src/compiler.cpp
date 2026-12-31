@@ -84,7 +84,7 @@ struct Local {
 };
 
 struct LVal {
-    enum Kind { Reg, Mem, Char, Deref, Prop, JsonIdx } k = Reg;
+    enum Kind { Reg, Mem, Char, Deref, Prop, JsonIdx, PyAttr, PyItem } k = Reg;
     int r = -1, idx = -1;
     Type* t = nullptr;
     std::string prop;
@@ -837,6 +837,14 @@ struct Compiler {
         if (big(to) && integral(f)) return callNat(f->k == K::ULong ? "big.fromu" : "big.from", {v.r}, tBig);
         if (f->k == K::Null && (to->k == K::Pointer || to->k == K::Func || to->k == K::Native || to->k == K::Error || (to->k == K::Foreign && to->name.back() == '*')))
             return {to, v.r, true};
+        if (isPy(to) || isPy(f)) {
+            if (isPy(to) && f->k == K::Func) fail(pos, "람다는 파이썬으로 넘길 수 없습니다. python.eval(\"lambda x: x * 2\")처럼 파이썬 함수를 만드세요");
+            if (isPy(to) ? !pyable(f, false) : !pyable(to, true)) mismatch(f, to, pos);
+            Pos save = std::exchange(at, pos);
+            Val o = callNat(isPy(to) ? "python::__of" : "python::__to", {v.r, constI((isPy(to) ? f : to)->id, tInt, -1).r}, to);
+            at = save;
+            return o;
+        }
         if (to->k == K::Json) {
             if (f->k == K::Null || (f->k != K::Pointer && f->k != K::Error && f->k != K::Stream && f->k != K::Func && f->k != K::Native && f->k != K::Foreign && f->k != K::Channel)) {
                 int r = dstOr(dst);
@@ -883,7 +891,7 @@ struct Compiler {
         return truth(expr(e, tBool), e->pos);
     }
     int truth(Val v, Pos pos) {
-        if (v.t->k == K::Json || isNd(v.t)) v = convert(v, tBool, pos);
+        if (v.t->k == K::Json || isNd(v.t) || isPy(v.t)) v = convert(v, tBool, pos);
         if (v.t->k == K::Foreign && v.t->name.back() != '*') return foreign("static_cast<bool>($0)", {{v}}, pos).r;
         if (v.t->k == K::Double) v = convert(v, tBool, pos);
         if (big(v.t)) return callNat("big.bool", {v.r}, tBool).r;
@@ -1057,6 +1065,11 @@ struct Compiler {
 
     // ---------- lvalues ----------
     bool constRoot(ExprP e) {
+        if (!constName(e)) return false;
+        for (; e->kind == Ex::Member || e->kind == Ex::Index; e = e->a[0]) if (isPy(typeOf(e->a[0], nullptr))) return false;  // the object itself is not const
+        return true;
+    }
+    bool constName(ExprP e) {
         while (true) {
             if (e->kind == Ex::Name) {
                 if (Local* l = findLocal(e->text)) return l->isConst;
@@ -1134,6 +1147,7 @@ struct Compiler {
                 at = e->pos;
                 Type* t = b.t->k == K::Pointer ? b.t->elem : b.t;
                 checkArrow(e, b.t);
+                if (isPy(t)) { l.k = LVal::PyAttr; l.r = b.r; l.t = t; l.idx = strReg(e->text); return l; }
                 if (t->k == K::Native) {
                     std::string owner;
                     Type* p = propType(t, e->text, owner);
@@ -1155,6 +1169,7 @@ struct Compiler {
                     if (v.t && v.ref >= 0) return refTo(v);
                     fail(e->pos, b.t->str() + (v.t ? "의 operator[]가 참조(T&)를 반환해야 값을 넣을 수 있습니다" : "에는 operator[]가 없습니다"));
                 }
+                if (isPy(b.t)) { l.k = LVal::PyItem; l.r = b.r; l.t = b.t; l.idx = pyKey(e->a[1], b.t).r; return l; }
                 if (b.t->k == K::Json) {
                     Val k = expr(e->a[1]);
                     l.k = LVal::JsonIdx; l.r = b.r; l.t = tJson; l.intKey = integral(k.t); l.idx = k.r;
@@ -1231,6 +1246,7 @@ struct Compiler {
         if (l.k == LVal::Mem) emit(OP_LOAD, r, l.r);
         else if (l.k == LVal::Char) emit(OP_SGETC, r, l.r, l.idx);
         else if (l.k == LVal::Prop) return callNat(l.prop.substr(0, l.prop.rfind('.')) + ".get_" + l.prop.substr(l.prop.rfind('.') + 1), {l.r}, l.t);
+        else if (l.k == LVal::PyAttr || l.k == LVal::PyItem) return callNat(l.k == LVal::PyAttr ? "python::__attr" : "python::__item", {l.r, l.idx}, l.t);
         else return callNat(l.intKey ? "json.geti" : "json.getk", {l.r, l.idx}, tJson);
         return {l.t, r, false};
     }
@@ -1241,6 +1257,7 @@ struct Compiler {
             case LVal::Char: emit(OP_SSETC, l.r, l.idx, v); break;
             case LVal::Deref: callNat("struct.assign", {l.r, v}, tVoid); break;
             case LVal::Prop: callNat(l.prop.substr(0, l.prop.rfind('.')) + ".set_" + l.prop.substr(l.prop.rfind('.') + 1), {l.r, v}, tVoid); break;
+            case LVal::PyAttr: case LVal::PyItem: callNat(l.k == LVal::PyAttr ? "python::__setattr" : "python::__setitem", {l.r, l.idx, v}, tVoid); break;
             case LVal::JsonIdx: callNat(l.intKey ? "json.seti" : "json.setk", {l.r, l.idx, v}, tVoid); break;
         }
     }
@@ -1301,6 +1318,7 @@ struct Compiler {
 
     void checkArrow(ExprP e, Type* t) {
         if (e->arrow && t->k != K::Pointer && t->k != K::Native && t->k != K::Foreign) fail(e->pos, t->str() + "은(는) 포인터가 아닙니다. '.'을 쓰세요");
+        if (e->arrow && isPy(t)) fail(e->pos, "파이썬 값의 멤버는 '.'으로 접근하세요");
         if (!e->arrow && t->k == K::Pointer) fail(e->pos, "포인터의 멤버는 '->'로 접근하세요");
     }
 
@@ -1392,6 +1410,7 @@ struct Compiler {
                     return v;
                 }
                 if (isNd(b.t)) { std::vector<ExprP> items; ndItems(e->a[1], items); return ndIndex(b, items, e->pos); }
+                if (isPy(b.t)) { int k = pyKey(e->a[1], b.t).r; at = e->pos; return callNat("python::__item", {b.r, k}, b.t); }
                 if (seq(b.t)) {
                     int i = shared(e->a[1], tLong).r, r = dstOr(dst);
                     at = e->pos;
@@ -1406,7 +1425,7 @@ struct Compiler {
                 F->top = std::max(F->top, b.r + 1);
                 return loadL(lval(e));
             }
-            case Ex::Slice: fail(e->pos, "a[1:3] 같은 슬라이스는 numddak와 sycl의 배열에만 쓸 수 있습니다");
+            case Ex::Slice: fail(e->pos, "a[1:3] 같은 슬라이스는 numddak와 sycl의 배열, 파이썬 값에만 쓸 수 있습니다");
             case Ex::Unary: return unary(e, dst);
             case Ex::Postfix: {
                 if (constRoot(e->a[0])) constError(e->a[0]);
@@ -1417,7 +1436,7 @@ struct Compiler {
                     changed(e->a[0]);
                     return old;
                 }
-                if (!numeric(l.t) || l.t->k == K::Bool || l.t->k == K::Enum) fail(e->pos, e->text + "는 숫자에만 쓸 수 있습니다");
+                if (!isPy(l.t) && (!numeric(l.t) || l.t->k == K::Bool || l.t->k == K::Enum)) fail(e->pos, e->text + "는 숫자에만 쓸 수 있습니다");
                 Val v = loadL(l);
                 int old = alloc();
                 mov(old, v.r);
@@ -1437,7 +1456,7 @@ struct Compiler {
                 Type* u = typeOf(e->a[2], want);
                 if (t != u) {
                     if (numeric(t) && numeric(u)) t = common(t, u);
-                    else if (nullA) t = u;
+                    else if (nullA || (isPy(u) && pyable(t, false))) t = u;
                 }
                 if (t->k == K::Void && u->k == K::Void) {
                     int k = emit(OP_JMP);
@@ -1480,7 +1499,7 @@ struct Compiler {
         return t;
     }
     void bump(const LVal& l, Val v, int d) {
-        if (big(l.t) || isNumber(l.t)) { storeL(l, arith("+", v, constI(d, tInt, -1), at, -1).r); return; }
+        if (big(l.t) || isNumber(l.t) || isPy(l.t)) { storeL(l, arith("+", v, constI(d, tInt, -1), at, -1).r); return; }
         int w = l.t->wrap();
         if (l.k == LVal::Reg && l.t->k != K::Double && (!w || w == -32)) { emit(w ? OP_INCW : OP_INC, l.r, 0, 0, d); return; }
         int c = alloc(), r = alloc();
@@ -1567,6 +1586,7 @@ struct Compiler {
         at = e->pos;
         if (b.t->k == K::Foreign) return foreign("$0" + std::string(b.t->name.back() == '*' ? "->" : ".") + e->text, {{b}}, e->pos);
         checkArrow(e, b.t);
+        if (isPy(b.t)) return callNat("python::__attr", {b.r, strReg(e->text)}, b.t);
         Type* t = b.t->k == K::Pointer ? b.t->elem : b.t;
         if (t->k == K::Struct) {
             auto* s = structOf.count(t) ? structOf[t] : nullptr;
@@ -1600,7 +1620,7 @@ struct Compiler {
                 changed(e->a[0]);
                 return v;
             }
-            if (!numeric(l.t) || l.t->k == K::Bool || l.t->k == K::Enum) fail(e->pos, o + "는 숫자에만 쓸 수 있습니다");
+            if (!isPy(l.t) && (!numeric(l.t) || l.t->k == K::Bool || l.t->k == K::Enum)) fail(e->pos, o + "는 숫자에만 쓸 수 있습니다");
             bump(l, loadL(l), o == "++" ? 1 : -1);
             changed(e->a[0]);
             return loadL(l);
@@ -1634,6 +1654,7 @@ struct Compiler {
         }
         Val v = expr(e->a[0]);
         if (v.t->k == K::Json) v = convert(v, tDouble, e->pos);
+        if (isPy(v.t)) { at = e->pos; return callNat("python::__unary", {v.r, constI(o[0], tInt, -1).r}, v.t); }
         if (v.t->k == K::Foreign) return foreign(o + "$0", {{v}}, e->pos);
         if (v.t->k == K::Struct || v.t->k == K::Enum) if (Val u = tryOperator(o, {e->a[0]}, {v}, e->pos); u.t) return u;
         if (isNumber(v.t) && o != "~") return o == "+" ? v : callNat("num.neg", {v.r}, tNum);
@@ -1661,6 +1682,7 @@ struct Compiler {
             fail(pos, a.t->str() + " " + o + " " + b.t->str() + " 계산은 할 수 없습니다" + h);
         };
         if (a.t->k == K::Void || b.t->k == K::Void) fail(pos, "값이 없는 식(void)을 계산에 쓸 수 없습니다");
+        if (isPy(a.t) || isPy(b.t)) return pyBinary(o, a, b, pos);
         if (a.t->k == K::Foreign || b.t->k == K::Foreign) return foreign("($0 " + o + " $1)", {{a}, {b}}, pos);
         if (a.t->k == K::Json && b.t->k != K::Json && b.t->k != K::Null) a = convert(a, b.t, pos);
         else if (b.t->k == K::Json && a.t->k != K::Json && a.t->k != K::Null) b = convert(b, a.t, pos);
@@ -1816,6 +1838,102 @@ struct Compiler {
         if (Val v = userBinary(o, e->a[0], e->a[1], a, b, e->pos); v.t) return v;
         return arith(o, a, b, e->pos, dst);
     }
+    // ---------- python ----------
+    static bool isPy(Type* t) { return t && isPython(t); }
+    int strReg(const std::string& s) { int r = alloc(); emit(OP_CONSTS, r, 0, 0, str(s)); return r; }
+    // Can the values be turned into those of Python, or back?
+    bool pyable(Type* t, bool back) { std::set<Type*> seen; return pyable(t, back, seen); }
+    bool pyable(Type* t, bool back, std::set<Type*>& seen) {
+        if (!seen.insert(t).second) return true;
+        switch (t->k) {
+            case K::Bool: case K::Char: case K::Int: case K::ULong: case K::Double: case K::BigInt: case K::Number: case K::String: case K::Json: return true;
+            case K::Enum: case K::Null: return !back;
+            case K::Native: return isPy(t);
+            case K::Vector: return t->name != "priority_queue" && pyable(t->elem, back, seen);
+            case K::Set: return pyable(t->key, back, seen);
+            case K::Map: return pyable(t->key, back, seen) && pyable(t->elem, back, seen);
+            case K::Struct: for (auto* f : t->fields) if (!pyable(f, back, seen)) return false; return true;
+            default: return false;
+        }
+    }
+    // Natives take a value for Python as two registers: what it is in Ddak, and its type.
+    void pyArg(ExprP x, Type* P, std::vector<int>& r) {
+        Val v;
+        if (x->kind == Ex::Init && !x->type) v = pyLiteral(x, P);
+        else if (x->kind == Ex::Lambda) convert({func(tVoid, {}, {}), 0, true}, P, x->pos);
+        else v = expr(x);
+        pyVal(v, x->pos, r);
+    }
+    void pyVal(Val v, Pos pos, std::vector<int>& r) {
+        if (v.t->k == K::Void) fail(pos, "이 식은 값이 없습니다 (void)");
+        if (!pyable(v.t, false)) fail(pos, v.t->str() + "은(는) 파이썬으로 넘길 수 없습니다");
+        int d = alloc();
+        mov(d, v.r);
+        r.push_back(d);
+        r.push_back(constI(v.t->id, tInt, -1).r);
+    }
+    // {1, 2} is a list and {{"a", 1}, {"b", 2}} a dict, as in json
+    Val pyLiteral(ExprP e, Type* P) {
+        bool dict = !e->a.empty();
+        for (auto& x : e->a) dict &= x->kind == Ex::Init && !x->type && x->a.size() == 2 && x->a[0]->kind == Ex::Str;
+        std::vector<int> r;
+        if (!dict) r.push_back(constI(0, tInt, -1).r);
+        r.push_back(constI((int64_t)e->a.size(), tInt, -1).r);
+        for (auto& x : e->a) if (dict) { pyArg(x->a[0], P, r); pyArg(x->a[1], P, r); } else pyArg(x, P, r);
+        at = e->pos;
+        return callNat(dict ? "python::__dict" : "python::__list", r, P);
+    }
+    Val pyKey(ExprP e, Type* P) {  // a[i], a[1:3], a[1:3, 0]
+        std::vector<ExprP> items;
+        ndItems(e, items);
+        std::vector<int> r = {constI(1, tInt, -1).r, constI((int64_t)items.size(), tInt, -1).r};
+        for (auto& x : items) {
+            if (x->kind != Ex::Slice) { pyArg(x, P, r); continue; }
+            std::vector<int> s;
+            for (char part : {'f', 't', 's'}) {
+                size_t i = x->text.find(part);
+                if (i != std::string::npos) pyArg(x->a[i], P, s); else pyVal(constI(0, tNull, -1), x->pos, s);
+            }
+            pyVal(callNat("python::__slice", s, P), x->pos, r);
+        }
+        at = e->pos;
+        return items.size() == 1 ? callNat("python::__of", {r[2], r[3]}, P) : callNat("python::__list", r, P);
+    }
+    // name: of the method, or empty. An argument like by = "x" is a named one.
+    Val pyCall(Val f, const std::string& name, const std::vector<ExprP>& args, Pos pos) {
+        std::vector<int> r = {f.r, name.empty() ? constI(0, tNull, -1).r : strReg(name)}, named;
+        int64_t n = 0, k = 0;
+        for (auto& x : args) {
+            if (x->kind == Ex::Assign && x->text == "=" && x->a[0]->kind == Ex::Name) { named.push_back(strReg(x->a[0]->text)); pyArg(x->a[1], f.t, named); k++; continue; }
+            if (k) fail(x->pos, "이름 있는 인자 뒤에는 이름 없는 인자를 쓸 수 없습니다");
+            if (!n++) { r.push_back(alloc()); r.push_back(alloc()); }
+            pyArg(x, f.t, r);
+        }
+        if (!n) { r.push_back(alloc()); r.push_back(alloc()); }
+        emit(OP_CONSTI, r[2], 0, 0, n);
+        emit(OP_CONSTI, r[3], 0, 0, k);
+        r.insert(r.end(), named.begin(), named.end());
+        at = pos;
+        return callNat("python::__call", r, f.t);
+    }
+    Val pyBinary(const std::string& o, Val a, Val b, Pos pos, bool inPlace = false) {
+        static const std::vector<std::string> ops = {"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"}, cmps = {"<", "<=", "==", "!=", ">", ">="};  // as in python.cpp
+        if ((o == "==" || o == "!=") && (a.t->k == K::Null || b.t->k == K::Null)) {
+            at = pos;
+            Val v = callNat("python::__isnone", {a.t->k == K::Null ? b.r : a.r}, tBool);
+            if (o == "!=") emit(OP_NOT, v.r, v.r);
+            return v;
+        }
+        auto i = std::find(ops.begin(), ops.end(), o), j = std::find(cmps.begin(), cmps.end(), o);
+        if (i == ops.end() && j == cmps.end()) fail(pos, "파이썬 값에는 " + o + "를 쓸 수 없습니다");
+        std::vector<int> r = {constI(i == ops.end() ? 32 + (j - cmps.begin()) : (i - ops.begin()) + (inPlace ? 16 : 0), tInt, -1).r};
+        pyVal(a, pos, r);
+        pyVal(b, pos, r);
+        at = pos;
+        return callNat("python::__op", r, isPy(a.t) ? a.t : b.t);
+    }
+    Val pyPart(Val list, int i) { return callNat("python::__part", {list.r, constI(i, tInt, -1).r}, list.t); }
+
     static bool custom(Type* t) { return t->k == K::Struct || t->k == K::Enum || isNd(t); }
     // ---------- arrays of numddak and sycl ----------
     static bool isNd(Type* t) { return t && t->k == K::Native && (t->name == "numddak::Array" || t->name == "sycl::Array"); }
@@ -1942,7 +2060,7 @@ struct Compiler {
     void boolInto(ExprP e, int r) {
         Val v = expr(e, tBool);
         if (v.t->k == K::Bool) { mov(r, v.r); return; }
-        if (num(v.t) || v.t->k == K::Json || isNd(v.t)) { mov(r, convert(v, tBool, e->pos).r); return; }
+        if (num(v.t) || v.t->k == K::Json || isNd(v.t) || isPy(v.t)) { mov(r, convert(v, tBool, e->pos).r); return; }
         if (big(v.t) || isNumber(v.t)) { mov(r, truth(v, e->pos)); return; }
         int c = v.r;
         if (v.t->k == K::Foreign && v.t->name.back() != '*') c = foreign("static_cast<bool>($0)", {{v}}, e->pos).r;
@@ -2002,7 +2120,7 @@ struct Compiler {
         if (v.t->k == K::Void) fail(x->pos, "값이 없는 식(void)은 출력할 수 없습니다");
         if (v.t->k == K::Foreign) v = foreign("ddak_str($0)", {{v}}, x->pos);
         if (fmt >= 0 && P->strs[fmt].find('.') != std::string::npos) {
-            if (v.t->k == K::Json) v = convert(v, tDouble, x->pos);
+            if (v.t->k == K::Json || isPy(v.t)) v = convert(v, tDouble, x->pos);
             if (!num(v.t) && !isNumber(v.t)) fail(x->pos, "소수점 서식은 숫자에만 쓸 수 있습니다");
             v = convert(v, tDouble, x->pos);
         }
@@ -2068,8 +2186,9 @@ struct Compiler {
             if (Val v = tryOperator(e->text, {l, r}, {a, b}, e->pos); v.t) { changed(l); return {lv.t, a.r, false}; }
             if (Val v = userBinary(o, l, r, a, b, e->pos); v.t) { v = own(convert(v, lv.t, e->pos)); storeL(lv, v.r); changed(l); return {lv.t, v.r, false}; }
         }
+        if (isPy(lv.t)) { Val v = pyBinary(o, a, b, e->pos, true); storeL(lv, v.r); changed(l); return v; }
         if (lv.t->k == K::String && o == "+") {
-            if (b.t->k == K::Json) b = convert(b, tString, r->pos);
+            if (b.t->k == K::Json || isPy(b.t)) b = convert(b, tString, r->pos);
             if (b.t->k == K::Char) emit(OP_APPEND, a.r, b.r, 0, 1);
             else if (b.t->k == K::String) emit(OP_APPEND, a.r, b.r, 0, 0);
             else mismatch(b.t, tString, r->pos);
@@ -2116,6 +2235,7 @@ struct Compiler {
         Type* t = e->type ? (e->type->name == "auto" ? want : resolve(e->type.get(), F->m)) : want;
         if (!t) fail(e->pos, "{...}의 타입을 알 수 없습니다. 타입 이름을 앞에 쓰세요");
         if (isNd(t) && !e->type) return ndLiteral(e, t);
+        if (isPy(t) && (!e->type || e->braces)) return pyLiteral(e, t);
         if (e->type && !e->braces) return construct(t, e->a, e->pos, dst);
         return braces(t, e->a, e->pos, dst);
     }
@@ -2251,6 +2371,10 @@ struct Compiler {
             std::vector<FArg> as;
             for (auto& x : a) as.push_back(foreignArg(x));
             return foreignMake(t, as, pos);
+        }
+        if (isPy(t)) {
+            if (a.size() > 1) fail(pos, "python.Value(값) 형태로 쓰세요");
+            return a.empty() ? constI(0, t, dst) : convert(expr(a[0], t), t, pos);
         }
         if (t->k == K::Native) return nativeNew(t, a, pos);
         if (t->k == K::Error && a.size() == 1) {
@@ -2524,7 +2648,7 @@ struct Compiler {
         if (!from) {
             if (x->kind == Ex::Lambda) return to->k == K::Func && to->fields.size() == x->params.size() ? 1 : -1;
             if (x->type) return to->k == K::Func ? 1 : -1;
-            return (to->isObj() && to != tString) || isNd(to) ? 1 : to->k == K::Json ? 2 : -1;
+            return (to->isObj() && to != tString) || isNd(to) ? 1 : to->k == K::Json || isPy(to) ? 2 : -1;
         }
         if (from == to) return 0;
         if (num(from) && num(to) && to->k != K::Enum) return (from->k == K::Double ? to == tDouble : to == promote(from)) ? 1 : 2;
@@ -2534,6 +2658,7 @@ struct Compiler {
         if (from->k == K::Null) return to->k == K::Pointer || to->k == K::Func || to->k == K::Native || to->k == K::Error ? 1 : -1;
         if (from->k == K::Native && derives(from, to)) return 1;
         if ((isNd(to) && toNd(from)) || (isNd(from) && fromNd(to))) return 4;
+        if (isPy(to) || isPy(from)) return (isPy(to) ? pyable(from, false) : pyable(to, true)) ? 4 : -1;
         if (from->k == K::Foreign || to->k == K::Foreign) return 3;
         if (to->k == K::Json) return from->isObj() || numeric(from) ? 3 : -1;
         if (from->k == K::Json) return numeric(to) || to->isObj() ? 3 : -1;
@@ -2688,6 +2813,7 @@ struct Compiler {
     }
     Val callValue(Val f, const std::vector<ExprP>& args, Pos pos) {
         if (f.t->k == K::Struct) if (FuncSym* m = findMethod(f.t, "operator()")) return callSym(m, args, pos, f.r, true);
+        if (isPy(f.t)) return pyCall(f, "", args, pos);
         if (f.t->k != K::Func) fail(pos, f.t->str() + "은(는) 호출할 수 없습니다");
         if (args.size() != f.t->fields.size()) fail(pos, "인자가 " + std::to_string(f.t->fields.size()) + "개 필요한데 " + std::to_string(args.size()) + "개를 받았습니다");
         int keep = alloc();
@@ -2894,6 +3020,7 @@ struct Compiler {
             return foreign("$0" + std::string(b.t->name.back() == '*' || c->arrow ? "->" : ".") + n + "(" + l + ")", as, e->pos);
         }
         checkArrow(c, b.t);
+        if (isPy(b.t)) return pyCall(b, n, args, e->pos);
         Type* t = b.t->k == K::Pointer ? b.t->elem : b.t;
         if (t->k == K::Struct || t->k == K::Native) {
             FuncSym* f = findMethod(t, n);
@@ -3533,7 +3660,9 @@ struct Compiler {
         size_t nf = t->k == K::Struct ? t->fields.size() : 0;
         if (nf == n) return false;
         if (n == 1 && t == tError) { int r = alloc(); mov(r, expr(s.expr).r); bindName(s.names[0], t, r, s.pos); return true; }
-        bool isVoid = t->k == K::Void, spread = nf > 1 && n == nf + 1;
+        // The last name is always the error: auto [err] = f.write(x);  auto [a, b, err] = f(x);
+        bool isVoid = t->k == K::Void || (isPy(t) && n == 1), unpack = isPy(t) && n > 2, spread = (nf > 1 && n == nf + 1) || unpack;
+        if (unpack) nf = n - 1;
         if (!spread && n != (isVoid ? 1 : 2)) {
             if (isVoid) fail(s.pos, "값이 없는 함수입니다. auto [err] = ... 로 받으세요");
             return false;
@@ -3545,6 +3674,7 @@ struct Compiler {
         F->tryJumps.clear();
         F->tryErr = err;
         Val v = expr(s.expr);
+        if (unpack) { at = s.pos; v = callNat("python::__unpack", {v.r, constI((int64_t)nf, tInt, -1).r}, t); }
         F->tryErr = saved;
         std::swap(jumps, F->tryJumps);
         at = s.pos;
@@ -3555,7 +3685,12 @@ struct Compiler {
         if (!isVoid) emit(OP_DEFAULT, out, 0, 0, t->id);
         patch(done);
         F->top = out + 1;
-        if (spread) for (size_t i = 0; i < nf; i++) {
+        if (unpack) for (size_t i = 0; i < nf; i++) {
+            int r = alloc();
+            mov(r, pyPart({t, out, true}, (int)i).r);
+            F->top = r + 1;
+            bindName(s.names[i], t, r, s.pos);
+        } else if (spread) for (size_t i = 0; i < nf; i++) {
             int r = alloc();
             emit(OP_FIELD, r, out, 0, (int64_t)i);
             bindName(s.names[i], t->fields[i], r, s.pos);
@@ -3714,6 +3849,11 @@ struct Compiler {
                 if (w != et) { Val v = own(convert({et, r, owned}, w, s.pos)); mov(r, v.r); et = w; owned = true; }
             }
             if (!s.type->ref && !owned) mov(r, own({et, r, false}, r).r);
+            if (!s.names.empty() && isPy(et)) {
+                Val l = callNat("python::__unpack", {r, constI((int64_t)s.names.size(), tInt, -1).r}, et);
+                for (size_t i = 0; i < s.names.size(); i++) bindValue(s.names[i], et, pyPart(l, (int)i).r, s.pos)->isConst = s.type->isConst;
+                return;
+            }
             if (!s.names.empty()) {
                 if (et->k != K::Struct || et->fields.size() != s.names.size()) fail(s.pos, et->str() + "을(를) 나눌 수 없습니다");
                 for (size_t i = 0; i < s.names.size(); i++) {
@@ -3737,6 +3877,21 @@ struct Compiler {
             emit(OP_RECV, r, o, cont);
             int j = emit(OP_JZ, cont);
             elemVar(t->elem, r, true);
+            loopBody(s.then, br, co);
+            for (int x : co) F->f->code[x].imm = start;
+            emit(OP_JMP, 0, 0, 0, start);
+            patch(j);
+            for (int x : br) patch(x);
+            popScope();
+            return;
+        }
+        if (isPy(t)) {
+            if (ref) fail(s.pos, "파이썬 값은 참조로 받을 수 없습니다. auto로 받으세요");
+            mov(o, callNat("python::__iter", {o}, t).r);
+            int start = here(), r = alloc();
+            mov(r, callNat("python::__next", {o}, t).r);
+            int j = emit(OP_JZ, r);
+            elemVar(t, r, true);
             loopBody(s.then, br, co);
             for (int x : co) F->f->code[x].imm = start;
             emit(OP_JMP, 0, 0, 0, start);

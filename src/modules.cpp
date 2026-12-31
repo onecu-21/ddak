@@ -35,6 +35,14 @@ static const std::map<std::string, std::string>& preludes() {
 Value parse(string s);
 string dump(Value v, int indent);
 )"},
+{"python", R"(
+native Value { };
+Value eval(string code);
+void exec(string code);
+string version();
+Value __import(string name, bool top);
+Value __from(string module, string name);
+)"},
 {"os", R"(
 struct Result { int code; string out; };
 vector<string> args();
@@ -420,7 +428,7 @@ NATIVE("os::set_env") { setEnv(STR(0), STR(1)); }
 NATIVE("os::cwd") { std::error_code e; a[0] = R(fs::current_path(e).string()); }
 NATIVE("os::platform") { a[0] = R(platformName); }
 NATIVE("os::cpu_count") { a[0].i = std::thread::hardware_concurrency(); }
-NATIVE("os::exit") { rtFlush(); _exit((int)a[0].i); }
+NATIVE("os::exit") { endProgram((int)a[0].i); }
 static void ran(Slot* a, int code, const std::string& out) {
     auto* o = mkStruct(findType(K::Struct, "os::Result"));
     o->f[0].i = code;

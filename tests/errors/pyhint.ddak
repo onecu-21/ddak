@@ -1,0 +1,3 @@
+// import os.path@python; 으로 쓰세요
+import os.path;
+int main() {}

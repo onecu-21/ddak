@@ -971,6 +971,21 @@
     }
   },
   {
+    "type": "dotted_name",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "identifier",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "else_clause",
     "named": true,
     "fields": {},
@@ -1437,6 +1452,16 @@
           }
         ]
       },
+      "package": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "module_name",
+            "named": true
+          }
+        ]
+      },
       "path": {
         "multiple": false,
         "required": true,
@@ -1485,6 +1510,10 @@
         "multiple": false,
         "required": false,
         "types": [
+          {
+            "type": "dotted_name",
+            "named": true
+          },
           {
             "type": "identifier",
             "named": true
@@ -1701,6 +1730,10 @@
       "multiple": false,
       "required": true,
       "types": [
+        {
+          "type": "dotted_name",
+          "named": true
+        },
         {
           "type": "identifier",
           "named": true

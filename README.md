@@ -26,6 +26,23 @@ if (err) cout << err << endl;
 
 내 파일도 모듈이 된다. `ddak add calc.ddak`(또는 폴더, GitHub의 `주인/저장소`)을 하고 나면 어디서든 `import calc;`로 쓴다.
 
+## Python
+
+```cpp
+import numpy as np, torch@python;
+import DataFrame@pandas@python;
+
+int main() {
+    auto x = torch.rand(3, 3);
+    cout << x.sum() << endl;
+
+    auto [df, err] = DataFrame({{"이름", {"김", "이"}}, {"점수", {90, 85}}});
+    cout << df["점수"].mean() << endl;
+}
+```
+
+설치된 Python 패키지를 그대로 쓴다. 바꿔 주는 코드는 필요 없다. 자세한 설명은 [docs/python.md](docs/python.md).
+
 ## GUI
 
 ```cpp
@@ -67,7 +84,7 @@ PATH까지 등록하므로 새 터미널을 열면 `ddak`을 쓸 수 있다. 다
 
 미리 만든 것이 있으면(Windows x64, glibc 2.39 이상인 Linux x64와 arm64) 그것을 받고, 없으면(Windows ARM, Alpine, Debian 12 등) 소스에서 빌드한다. 빌드에는 시간이 걸리고, Linux에서는 필요한 패키지를 `sudo`로 설치한다. Windows는 [릴리스](https://github.com/onecu-21/ddak/releases/latest)의 `ddak-windows-x64-setup.exe`를 직접 실행해도 된다.
 
-실행에는 다른 것이 필요 없다. `ddak build`와 C/C++ `import`에는 C++ 컴파일러가 있어야 한다. Windows에는 아직 C/C++ `import`, `webview`가 없다.
+실행에는 다른 것이 필요 없다. `ddak build`와 C/C++ `import`에는 C++ 컴파일러가, `@python`에는 Python 3이 있어야 한다. Windows에는 아직 C/C++ `import`, `webview`가 없다.
 
 ## 빌드
 
@@ -102,6 +119,7 @@ Zed: 명령 팔레트에서 `zed: install dev extension`을 고르고 이 저장
 | `src/llvm.cpp` | 바이트코드 → LLVM (JIT, AOT) |
 | `src/nd.h`, `numddak.cpp`, `sycl.cpp` | 배열. CPU와 GPU가 같은 코드를 쓴다 |
 | `src/builtins.cpp`, `modules.cpp`, `net.cpp`, `bigint.cpp`, `number.cpp` | 내장 함수, 모듈, 숫자 타입 |
+| `src/python.cpp` | Python 연동 (CPython을 실행할 때 연다) |
 | `src/port.cpp` | Linux, macOS, Windows의 차이 |
 | `src/ffi.cpp`, `qt.cpp`, `gui.cpp`, `webview.cpp` | 필요할 때만 불러오는 플러그인 |
 

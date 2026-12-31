@@ -111,7 +111,10 @@ struct Parser {
         for (size_t i = 0; i + 2 < t.size(); i++) {
             if (!t[i].is("import")) continue;
             bool as = t[i + 2].is("as") && i + 3 < t.size();
-            if (picks(i)) continue;
+            if (picks(i)) {
+                for (size_t k = i; k + 1 < t.size() && !t[k].is(";"); k++) if (t[k].is("@") && t[k + 1].is("python")) mods.insert("python");
+                continue;
+            }
             if (t[i + 1].kind == Tk::Ident) {
                 std::string n = as ? t[i + 3].text : t[i + 1].text;
                 mods.insert(n);
@@ -284,7 +287,7 @@ struct Parser {
                 Token o = next();
                 auto c = mk(Ex::Member, cur().pos);
                 c->arrow = o.text == "->";
-                c->text = ident("멤버");
+                c->text = cur().kind == Tk::Ident ? next().text : ident("멤버");  // no keyword can follow here
                 c->a = {e};
                 e = c;
             } else if (cur().is("++") || cur().is("--")) {
@@ -990,6 +993,54 @@ struct Parser {
         f->body = block();
         return f;
     }
+    std::string dotted(const char* what) {
+        std::string n = ident(what);
+        while (accept(".")) n += "." + ident(what);
+        return n;
+    }
+    // import torch, numpy as np@python;   import DataFrame@pandas@python;
+    // Each name becomes a private global variable holding what Python imported.
+    std::set<std::string> pyNames;
+    void python(Unit& u, Import& im) {
+        std::string from;
+        if (im.path != "python") {
+            from = im.path;
+            next();
+            if (!accept("python")) fail(cur().pos, "마지막 '@' 뒤에는 python이 와야 합니다. 예: import DataFrame@pandas@python;");
+        }
+        if (cur().is("as")) {  // the name may also come last when there is only one
+            if (im.names.size() != 1) fail(cur().pos, "이름이 여러 개면 별칭은 @ 앞에 씁니다. 예: import numpy as np, torch@python;");
+            next();
+            im.names[0].second = ident("별칭");
+        }
+        expect(";");
+        auto str = [&](const std::string& s) { auto e = mk(Ex::Str, im.pos); e->text = s; return e; };
+        for (auto& [n, as] : im.names) {
+            if (n == "*") fail(im.pos, "파이썬에서는 *로 가져올 수 없습니다. 쓸 이름을 적으세요");
+            if (!from.empty() && n.find('.') != std::string::npos) fail(im.pos, "'@' 앞에는 점 없이 이름만 씁니다. 예: import Linear@torch.nn@python;");
+            const bool top = from.empty() && as == n && n.find('.') != std::string::npos;  // import a.b; makes a known
+            std::string name = top ? n.substr(0, n.find('.')) : as;
+            auto call = mk(Ex::Call, im.pos), f = mk(Ex::Name, im.pos), flag = mk(Ex::Bool, im.pos);
+            f->text = from.empty() ? "python::__import" : "python::__from";
+            flag->text = top ? "true" : "false";
+            if (from.empty()) call->a = {f, str(n), flag};
+            else call->a = {f, str(from), str(n)};
+            auto s = mks(St::Var, im.pos);
+            s->type = std::make_shared<TypeNode>();
+            s->type->pos = im.pos;
+            s->type->name = "auto";
+            const bool again = pyNames.count(name) && (top || (from.empty() && n == name));  // import a.b, a.c
+            s->name = again ? "import " + n : declare(name);
+            if (again && !pyNames.insert(s->name).second) continue;
+            pyNames.insert(name);
+            s->expr = call;
+            u.globals.push_back({s, true});
+        }
+        Import mod;
+        mod.pos = im.pos;
+        mod.path = "python";
+        u.imports.push_back(mod);
+    }
     void import(Unit& u) {
         Import im;
         bool pick = picks(p);
@@ -997,7 +1048,7 @@ struct Parser {
         if (pick) {
             do {
                 if (accept("*")) { im.names.push_back({"*", ""}); continue; }
-                std::string n = ident("가져올");
+                std::string n = dotted("가져올");
                 im.names.push_back({n, accept("as") ? ident("별칭") : n});
             } while (accept(","));
             expect("@");
@@ -1011,7 +1062,10 @@ struct Parser {
                 im.path += next().text;
             }
             next();
-        } else im.path = ident("모듈");
+        } else im.path = dotted("모듈");
+        if (pick && !im.quoted && !im.angled && (im.path == "python" || cur().is("@"))) { python(u, im); return; }
+        for (auto& [n, as] : im.names) if (n.find('.') != std::string::npos) fail(im.pos, "'" + n + "'처럼 점이 있는 이름은 @python에서만 가져올 수 있습니다");
+        if (!im.quoted && !im.angled && im.path.find('.') != std::string::npos) fail(im.pos, "'" + im.path + "' 모듈이 없습니다. 파이썬 모듈이라면 import " + im.path + "@python; 으로 쓰세요");
         if (pick) {
             if (im.angled) fail(im.pos, "C/C++ 헤더는 import <...>; 로 전체를 가져옵니다");
             if (cur().is("as")) fail(cur().pos, "별칭은 @ 앞에 씁니다. 예: import read as r@os;");
