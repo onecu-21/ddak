@@ -24,6 +24,7 @@ module.exports = grammar({
     [$.qualified_identifier],
     [$.qualified_type, $._plain_name, $.qualified_identifier, $.static_cast_expression],
     [$.import_name, $._plain_name],
+    [$.import_name, $.module_name],
     [$.qualified_type],
     [$.qualified_type, $._plain_name],
     [$._plain_name, $.compound_literal],
@@ -45,12 +46,14 @@ module.exports = grammar({
       $.function_definition, $.function_declaration, $.global_declaration, ';'),
 
     import_declaration: $ => seq('import',
-      optional(seq(commaSep1($.import_name), '@')),  // import read, write as w@os;
+      // import read, write as w@os;   import DataFrame@pandas@python;
+      optional(seq(commaSep1($.import_name), '@', optional(seq(field('package', $.module_name), '@')))),
       field('path', choice($.module_name, $.string_literal, $.system_path)),
       optional(seq('as', field('alias', $.identifier))),
       optional(seq('link', field('library', $.string_literal))), ';'),
-    import_name: $ => choice('*', seq(field('name', $.identifier), optional(seq('as', field('alias', $.identifier))))),
-    module_name: $ => $._plain_name,
+    import_name: $ => choice('*', seq(field('name', choice($.identifier, $.dotted_name)), optional(seq('as', field('alias', $.identifier))))),
+    module_name: $ => choice($._plain_name, $.dotted_name),
+    dotted_name: $ => seq($.identifier, repeat1(seq('.', $.identifier))),  // import torch.nn as nn@python;
     system_path: _ => token(prec(1, /<[^<>\n]+>/)),
 
     using_declaration: $ => seq('using', choice(

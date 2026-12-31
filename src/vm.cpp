@@ -185,6 +185,7 @@ static void rewindPrompt() {
     }
 }
 
+static void pythonAtExit() { if (currentG()) onMainStack([] { gPython.atExit(); }); else gPython.atExit(); }
 void rtError(Ctx* c, const std::string& msg) {
     if (c->catching) throw DdakError{msg};
     rtFlush();
@@ -193,6 +194,7 @@ void rtError(Ctx* c, const std::string& msg) {
     if (!l.empty()) std::cerr << "    " << l << "\n";
     if (gRewind) rewindPrompt();
     std::cerr.flush();
+    pythonAtExit();
     _exit(1);
 }
 
@@ -680,6 +682,13 @@ int runProgram(Program* p, bool runExamples) {
         }
     });
     rtFlush();
+    gPython.atExit();
     return exitCode;
 }
-NATIVE("exit") { rtFlush(); _exit((int)a[0].i); }
+void endProgram(int code) {
+    rtFlush();
+    pythonAtExit();
+    fflush(nullptr);
+    _exit(code);
+}
+NATIVE("exit") { endProgram((int)a[0].i); }

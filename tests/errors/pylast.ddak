@@ -1,0 +1,3 @@
+// 마지막 '@' 뒤에는 python이 와야 합니다
+import DataFrame@pandas@pyton;
+int main() {}

@@ -10,6 +10,7 @@
     "uint32_t" "uint64_t" "mutex" "wait_group"))
 (namespace_identifier) @namespace
 (module_name (identifier) @namespace)
+(dotted_name (identifier) @namespace)
 (import_declaration alias: (identifier) @namespace)
 
 ((identifier) @variable.special

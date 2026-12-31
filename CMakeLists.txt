@@ -24,7 +24,7 @@ else()
 endif()
 
 # Runtime: also linked into programs made by `ddak build`
-add_library(ddakrt STATIC src/port.cpp src/runtime.cpp src/bigint.cpp src/number.cpp src/sched.cpp src/vm.cpp src/builtins.cpp src/entry.cpp src/modules.cpp src/net.cpp src/numddak.cpp)
+add_library(ddakrt STATIC src/port.cpp src/runtime.cpp src/bigint.cpp src/number.cpp src/sched.cpp src/vm.cpp src/builtins.cpp src/entry.cpp src/modules.cpp src/net.cpp src/numddak.cpp src/python.cpp)
 target_link_libraries(ddakrt PRIVATE PkgConfig::DEPS CURL::libcurl SQLite::SQLite3 ${CMAKE_DL_LIBS})
 if(WIN32)
   add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)

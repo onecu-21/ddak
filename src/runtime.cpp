@@ -260,10 +260,12 @@ bool deepEq(Type* t, Slot a, Slot b) {
             for (size_t i = 0; i < t->fields.size(); i++) if (!deepEq(t->fields[i], x->f[i], y->f[i])) return false;
             return true;
         }
+        case K::Native: if (isPython(t)) return a.i == b.i || gPython.equal(a, b); return a.i == b.i;
         default: return a.i == b.i;
     }
 }
 
+PythonHooks gPython;
 NumFmt gNumFmt;
 std::string display(Type* t, Slot s, bool nested) {
     char buf[64];
@@ -322,6 +324,7 @@ std::string display(Type* t, Slot s, bool nested) {
         case K::Void: return "void";
         case K::Error: return !s.p ? "nullptr" : nested ? "\"" + toStd(s) + "\"" : toStd(s);
         default:
+            if (isPython(t)) return gPython.text(s, nested);
             if (!s.p) return "nullptr";
             snprintf(buf, sizeof buf, "%p", s.p);
             return t->str() + "@" + buf;

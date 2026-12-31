@@ -279,6 +279,12 @@ std::string jsonDump(JsonVal* v, int indent, int depth = 0);
 JsonVal* toJson(Type* t, Slot s);
 Slot fromJson(Ctx* c, Type* t, JsonVal* v);
 
+// Set by python.cpp: the text of a python.Value, comparing two of them, and what Python does when a program ends
+struct PythonHooks { std::string (*text)(Slot, bool nested); bool (*equal)(Slot, Slot); void (*atExit)(); };
+extern PythonHooks gPython;
+inline bool isPython(const Type* t) { return t->k == K::Native && t->name == "python::Value"; }
+void endProgram(int code);
+
 const char* modulePrelude(const std::string& name);  // nullptr when unknown
 void loadPlugin(const std::string& module);
 
