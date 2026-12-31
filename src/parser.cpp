@@ -1,5 +1,6 @@
 #include "parser.h"
 #include <algorithm>
+#include <cstdint>
 #include <utility>
 #include <map>
 #include <set>
