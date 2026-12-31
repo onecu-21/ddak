@@ -3431,6 +3431,7 @@ struct Compiler {
                 break;
             }
             case St::RangeFor: rangeFor(*s); F->top = top; break;
+            case St::CountFor: countFor(*s); F->top = top; break;
             case St::Return: ret(*s); F->top = top; break;
             case St::Break:
                 if (F->breaks.empty()) fail(s->pos, "break는 반복문이나 switch 안에서만 쓸 수 있습니다");
@@ -3633,6 +3634,54 @@ struct Compiler {
         l->isConst = s.type->isConst;
         l->watch = s.watch;
         note(*l);
+    }
+    // for (n): n times. for (a -> b): from a to b, both included, up or down. The bounds are computed once.
+    void countFor(const Stmt& s) {
+        F->f->hasLoop = true;
+        pushScope();
+        auto bound = [&](const ExprP& e) {
+            Val v = own(expr(e));
+            if (!integral(v.t) || v.t->k == K::Bool) fail(e->pos, "for의 횟수나 범위에는 정수가 와야 하는데 " + v.t->str() + "입니다");
+            int r = alloc();
+            mov(r, v.r);
+            return Val{v.t, r, true};
+        };
+        bool range = s.expr2 != nullptr;
+        Val a = range ? bound(s.expr) : constI(0, tInt, -1), b = bound(range ? s.expr2 : s.expr);
+        Type* t = a.t->k == K::Char && b.t->k == K::Char ? tChar : common(a.t, b.t);
+        int i = alloc(), last = alloc(), step = alloc(), c = alloc();
+        mov(i, convert(a, t, s.pos).r);
+        mov(last, convert(b, t, s.pos).r);
+        bool uns = t->k == K::ULong;
+        std::vector<int> br, co;
+        emit(OP_CONSTI, step, 0, 0, 1);
+        int none = -1;
+        if (range) {
+            emit(uns ? OP_LEU : OP_LEI, c, i, last);
+            int up = emit(OP_JNZ, c);
+            emit(OP_CONSTI, step, 0, 0, -1);
+            patch(up);
+        } else {  // counts 1..n
+            mov(i, step);
+            emit(uns ? OP_LEU : OP_LEI, c, i, last);
+            none = emit(OP_JZ, c);
+        }
+        int start = here();
+        if (!s.name.empty()) {  // a new variable every time, as in for (auto x : v)
+            int r = alloc();
+            mov(r, i);
+            note(*bindValue(s.name, t, r, s.pos));
+        }
+        loopBody(s.then, br, co);
+        for (int x : co) patch(x);
+        emit(OP_EQI, c, i, last);  // before the step, which could overflow
+        int end = emit(OP_JNZ, c);
+        emit(OP_ADDI, i, i, step);
+        emit(OP_JMP, 0, 0, 0, start);
+        patch(end);
+        if (none >= 0) patch(none);
+        for (int x : br) patch(x);
+        popScope();
     }
     void rangeFor(const Stmt& s) {
         F->f->hasLoop = true;

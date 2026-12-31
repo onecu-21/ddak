@@ -23,6 +23,7 @@
 (if_statement) @start.if
 (for_statement) @start.for
 (range_for_statement) @start.for
+(count_for_statement) @start.for
 (while_statement) @start.while
 (do_statement) @start.do
 (switch_statement) @start.switch

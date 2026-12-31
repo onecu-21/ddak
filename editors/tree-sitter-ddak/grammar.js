@@ -104,7 +104,7 @@ module.exports = grammar({
     block: $ => seq('{', repeat($._statement), '}'),
     _statement: $ => choice(
       $.block, $.empty_statement, $.attribute_statement, $.using_declaration, $.type_definition, $.switch_statement, $.if_statement, $.while_statement, $.do_statement,
-      $.for_statement, $.range_for_statement, $.return_statement, $.break_statement, $.continue_statement, $.go_statement, $.select_statement,
+      $.for_statement, $.range_for_statement, $.count_for_statement, $.return_statement, $.break_statement, $.continue_statement, $.go_statement, $.select_statement,
       $.input_statement, $.widget_statement, $.declaration, $.expression_statement),
     empty_statement: _ => ';',
     attribute_statement: $ => seq('[', '[', $.identifier, ']', ']', ';'),
@@ -129,6 +129,11 @@ module.exports = grammar({
     for_statement: $ => seq('for', '(', optional($._simple), ';', optional($._simple), ';', optional(choice($._expression, $.comma_expression)), ')', field('body', $._statement)),
     range_for_statement: $ => seq('for', '(', optional(seq($._simple, ';')), field('type', $._type), field('name', choice($._name, $.binding_list)), ':',
       field('range', $._value), ')', field('body', $._statement)),
+    // for (10)   for (1 -> 10)   for (i: 1 -> 10)
+    count_for_statement: $ => seq('for', '(', choice(field('count', $._expression), seq(optional(seq(field('name', $._name), ':')), $.count_range)), ')', field('body', $._statement)),
+    // With a space before it, -> cannot be taken for a member access: for (i: n - 1 -> 0)
+    count_range: $ => prec.dynamic(2, seq(field('from', $._expression), choice('->', alias($._range_arrow, '->')), field('to', $._expression))),
+    _range_arrow: _ => token(prec(1, /[ \t]+->/)),
     switch_statement: $ => seq('switch', field('condition', $.condition), field('body', $.switch_body)),
     switch_body: $ => seq('{', repeat($.case_clause), '}'),
     case_clause: $ => prec.right(seq(choice(seq('case', field('value', $._expression)), 'default'), ':', repeat($._statement))),

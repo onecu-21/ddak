@@ -1,0 +1,5 @@
+// for (auto x : 목록)
+int main() {
+    vector<int> v = {1};
+    for (x : v) cout << x;
+}
