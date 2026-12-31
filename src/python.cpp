@@ -94,6 +94,7 @@ sys.stdout.buffer.write('\n'.join(out).encode('utf-8', 'surrogateescape'))
 const char* const boot = R"(
 import sys, os, site, traceback
 if not had_home: os.environ.pop('PYTHONHOME', None)
+if not unbuffered: os.environ.pop('PYTHONUNBUFFERED', None)
 sys.executable, sys.prefix, sys.exec_prefix = info['executable'], info['prefix'], info['exec_prefix']
 known = set(sys.path)
 for p in info['path']:
@@ -101,7 +102,7 @@ for p in info['path']:
 sys.path[:] = [script] + info['path'] + [p for p in sys.path if p not in info['path'] and p not in known]
 sys.argv = argv
 for s in (sys.stdout, sys.stderr):
-    try: s.reconfigure(write_through=True, encoding='utf-8', newline='\n')
+    try: s.reconfigure(encoding='utf-8', newline='\n')
     except Exception: pass
 
 def describe(t, v, tb):
@@ -167,12 +168,15 @@ void open() {
 #define X(ret, name, args) if (!(name = (decltype(name))libSymbol(lib, #name))) refuse("파이썬 " + version + "은(는) 쓸 수 없습니다: " #name "이 없습니다");
     PY_API(X)
 #undef X
-    const bool hadHome = getenv("PYTHONHOME");
+    // What print writes must not stay in a buffer of Python: cout may be next, or the end of the program
+    const char* u = getenv("PYTHONUNBUFFERED");
+    const bool hadHome = getenv("PYTHONHOME"), unbuffered = u && *u;
+    if (!unbuffered) setEnv("PYTHONUNBUFFERED", "1");
     if (!hadHome) setEnv("PYTHONHOME", home);
     Py_InitializeEx(0);
     // A script is run from its own folder; a program that was built has only itself
     fs::path self = fs::path(gArgs[0]).extension() == ".ddak" ? fs::absolute(gArgs[0]) : exePath();
-    std::string code = "info = " + info + "\nhad_home = " + (hadHome ? "True" : "False") + "\nscript = " + pyQuote(self.parent_path().string()) + "\nargv = [";
+    std::string code = "info = " + info + "\nhad_home = " + (hadHome ? "True" : "False") + "\nunbuffered = " + (unbuffered ? "True" : "False") + "\nscript = " + pyQuote(self.parent_path().string()) + "\nargv = [";
     for (auto& a : gArgs) code += pyQuote(a) + ", ";
     code += "]\n";
     None = Py_BuildValue("");
