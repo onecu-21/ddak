@@ -9,5 +9,5 @@ snippets = ["./snippets/ddak.json"]
 
 [grammars.ddak]
 repository = "https://github.com/onecu-21/ddak"
-rev = "6aee055fa9c71f638745c985e545ebf6fb23d823"
+rev = "e0ed08b6de7bcae1d6991ea48c9a2b221867205e"
 path = "editors/tree-sitter-ddak"
