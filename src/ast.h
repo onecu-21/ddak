@@ -59,7 +59,7 @@ struct Expr {
 };
 
 enum class St {
-    Block, Decls, Var, Expr, If, While, DoWhile, For, RangeFor, Return, Break, Continue,
+    Block, Decls, Var, Expr, If, While, DoWhile, For, RangeFor, CountFor, Return, Break, Continue,
     Go, Send, Select, Input, Binding, Switch, Case  // Case: a label inside a switch body, default when expr is null
 };
 
@@ -77,7 +77,7 @@ struct Stmt {
     St kind;
     Pos pos;
     std::vector<StmtP> body;          // Block, Decls
-    ExprP expr, expr2, step;          // condition, init values
+    ExprP expr, expr2, step;          // condition, init values; CountFor: how many times, or first and last value
     StmtP init, then, other;
     StmtP cond;                       // variable declared in the condition: while (int k = next())
     TypeP type;

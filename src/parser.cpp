@@ -279,7 +279,7 @@ struct Parser {
                 c->a = {e, index()};
                 expect("]");
                 e = c;
-            } else if (cur().is(".") || cur().is("->")) {
+            } else if (cur().is(".") || (cur().is("->") && p != rangeArrow)) {
                 Token o = next();
                 auto c = mk(Ex::Member, cur().pos);
                 c->arrow = o.text == "->";
@@ -407,6 +407,7 @@ struct Parser {
         fail(c.pos, c.kind == Tk::End ? "코드가 중간에 끝났습니다" : "여기에 '" + c.text + "'는 올 수 없습니다");
     }
     int noBrace = 0;
+    size_t rangeArrow = SIZE_MAX;  // the token -> of for (a -> b), which is not a member access
 
     // ---- statements ----
     StmtP mks(St k, Pos pos) { auto s = std::make_shared<Stmt>(); s->kind = k; s->pos = pos; return s; }
@@ -706,6 +707,7 @@ struct Parser {
         Pos pos = next().pos;
         expect("(");
         if (auto r = rangeFor(pos)) return r;
+        if (auto r = countFor(pos)) return r;
         auto s = mks(St::For, pos);
         if (!cur().is(";")) s->init = simple();
         expect(";");
@@ -718,6 +720,35 @@ struct Parser {
         else condition(*s, false, ";");
         if (!cur().is(")")) s->step = expr();
         expect(")");
+        s->then = statement();
+        return s;
+    }
+    // for (10), for (1 -> 10), for (i: 1 -> 10). Null when it is another kind of for: those have a ';' or a declaration
+    StmtP countFor(Pos pos) {
+        if (cur().is(")") || looksLikeDecl()) return nullptr;
+        std::vector<size_t> arrows;
+        int depth = 0;
+        for (size_t i = p;; i++) {
+            if (t[i].kind == Tk::End || (depth == 0 && t[i].is(";"))) return nullptr;
+            if (t[i].is("(") || t[i].is("[") || t[i].is("{")) depth++;
+            else if (t[i].is(")") || t[i].is("]") || t[i].is("}")) { if (depth-- == 0) break; }
+            else if (depth == 0 && t[i].is("->")) arrows.push_back(i);
+        }
+        if (arrows.size() > 1) fail(t[arrows[1]].pos, "for의 '->'가 여러 개입니다. 멤버는 괄호로 묶으세요. 예: for (i: 1 -> (p->n))");
+        auto s = mks(St::CountFor, pos);
+        Pos namePos = cur().pos;
+        if (cur().kind == Tk::Ident && peek().is(":")) {
+            s->name = ident("변수");
+            next();
+            if (arrows.empty()) fail(namePos, "for (" + s->name + ": 1 -> 10)처럼 범위를 쓰거나, 목록이면 for (auto " + s->name + " : 목록)으로 쓰세요");
+        }
+        size_t outer = rangeArrow;  // a lambda in the header may hold another for
+        rangeArrow = arrows.empty() ? SIZE_MAX : arrows[0];
+        s->expr = ternary();
+        if (!arrows.empty()) { expect("->"); s->expr2 = ternary(); }
+        rangeArrow = outer;
+        expect(")");
+        if (!s->name.empty()) declare(s->name);
         s->then = statement();
         return s;
     }

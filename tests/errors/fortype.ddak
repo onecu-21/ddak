@@ -1,0 +1,4 @@
+// for의 횟수나 범위에는 정수가 와야 하는데 double입니다
+int main() {
+    for (2.5) cout << 1;
+}
